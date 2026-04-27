@@ -21,12 +21,20 @@ interface Customer {
   services?: string[];
   custom_fields?: any;
   api_keys?: ApiKey[];
+  user_id?: number | null;
+}
+
+interface ClientUser {
+  id: number;
+  name: string;
+  email: string;
 }
 
 export default function Customers() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [clientUsers, setClientUsers] = useState<ClientUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -40,10 +48,17 @@ export default function Customers() {
     collaboration_start_date: '',
     services: [] as string[],
     api_keys: [] as ApiKey[],
+    user_id: '' as string,
   });
 
   useEffect(() => {
     fetchCustomers();
+    if (user?.role === 'admin') {
+      axios.get('/api/users').then((r) => {
+        const all = r.data.users ?? [];
+        setClientUsers(all.filter((u: any) => u.role === 'client'));
+      }).catch(() => {});
+    }
   }, [user]);
 
   const fetchCustomers = async () => {
@@ -79,6 +94,7 @@ export default function Customers() {
         collaboration_start_date: '',
         services: [],
         api_keys: [],
+        user_id: '',
       });
       fetchCustomers();
     } catch (error: any) {
@@ -99,6 +115,7 @@ export default function Customers() {
       collaboration_start_date: customer.collaboration_start_date || '',
       services: Array.isArray(customer.services) ? customer.services : [],
       api_keys: Array.isArray(customer.api_keys) ? customer.api_keys : [],
+      user_id: customer.user_id != null ? String(customer.user_id) : '',
     });
     setShowModal(true);
   };
@@ -369,6 +386,26 @@ export default function Customers() {
                 </div>
               </div>
 
+              {/* Liaison compte client */}
+              <div>
+                <label className="block text-sm font-medium mb-2">Compte client (accès portail)</label>
+                <select
+                  value={formData.user_id}
+                  onChange={(e) => setFormData({ ...formData, user_id: e.target.value })}
+                  className="input"
+                >
+                  <option value="">Aucun compte lié</option>
+                  {clientUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} — {u.email}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                  Le client sélectionné pourra se connecter et voir ses données
+                </p>
+              </div>
+
               <div className="flex gap-3">
                 <button type="submit" className="btn btn-primary flex-1">
                   {editingCustomer ? 'Modifier' : 'Créer'}
@@ -388,6 +425,7 @@ export default function Customers() {
                       collaboration_start_date: '',
                       services: [],
                       api_keys: [],
+                      user_id: '',
                     });
                   }}
                   className="btn btn-secondary flex-1"

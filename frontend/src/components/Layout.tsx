@@ -83,7 +83,7 @@ export default function Layout() {
     navigate('/login');
   };
 
-  const menuItems = [
+  const adminItems = [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/' },
     { icon: FolderKanban, label: 'Projects', path: '/projects' },
     { icon: Users, label: 'Customers', path: '/customers' },
@@ -91,11 +91,17 @@ export default function Layout() {
     { icon: Ticket, label: 'Tickets', path: '/tickets' },
     { icon: FileText, label: 'Rapports', path: '/reports' },
     { icon: SettingsIcon, label: 'Paramètres', path: '/settings' },
+    { icon: UserCog, label: 'Users', path: '/users' },
   ];
 
-  if (user?.role === 'admin') {
-    menuItems.push({ icon: UserCog, label: 'Users', path: '/users' });
-  }
+  const clientItems = [
+    { icon: LayoutDashboard, label: 'Mon espace', path: '/' },
+    { icon: FolderKanban, label: 'Mes sites', path: '/projects' },
+    { icon: Ticket, label: 'Support', path: '/tickets' },
+    { icon: SettingsIcon, label: 'Paramètres', path: '/settings' },
+  ];
+
+  const menuItems = user?.role === 'admin' ? adminItems : clientItems;
 
   const brand = (
     <div

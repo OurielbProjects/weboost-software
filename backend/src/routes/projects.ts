@@ -231,6 +231,42 @@ router.delete('/:id', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
+// Get project history (snapshots)
+router.get('/:id/history', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const { id } = req.params;
+
+    const projectCheck = await pool.query(
+      `SELECT p.*, c.user_id as customer_user_id
+       FROM projects p
+       LEFT JOIN customers c ON p.customer_id = c.id
+       WHERE p.id = $1`,
+      [id]
+    );
+
+    if (projectCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Projet non trouvé' });
+    }
+
+    if (req.userRole === 'client' && projectCheck.rows[0].customer_user_id !== req.userId) {
+      return res.status(403).json({ error: 'Accès refusé' });
+    }
+
+    const result = await pool.query(
+      `SELECT * FROM project_snapshots
+       WHERE project_id = $1
+       ORDER BY recorded_at ASC
+       LIMIT 30`,
+      [id]
+    );
+
+    res.json({ history: result.rows });
+  } catch (error) {
+    console.error('Get project history error:', error);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
 // Analyze project (trigger analysis)
 router.post('/:id/analyze', authenticate, async (req: AuthRequest, res) => {
   try {

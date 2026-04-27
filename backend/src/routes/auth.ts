@@ -19,14 +19,13 @@ router.post('/login', loginLimiter, async (req, res) => {
     }
 
     // Vérifier le verrouillage du compte
-    // TEMPORAIREMENT DÉSACTIVÉ pour permettre la réinitialisation
-    // const lockoutStatus = await checkAccountLockout(email);
-    // if (lockoutStatus.locked) {
-    //   logSecurityEvent('LOGIN_BLOCKED', { email, reason: 'Account locked', remainingTime: lockoutStatus.remainingTime });
-    //   return res.status(429).json({ 
-    //     error: `Compte verrouillé. Réessayez dans ${lockoutStatus.remainingTime} minutes.` 
-    //   });
-    // }
+    const lockoutStatus = await checkAccountLockout(email);
+    if (lockoutStatus.locked) {
+      logSecurityEvent('LOGIN_BLOCKED', { email, reason: 'Account locked', remainingTime: lockoutStatus.remainingTime });
+      return res.status(429).json({
+        error: `Compte verrouillé. Réessayez dans ${lockoutStatus.remainingTime} minutes.`
+      });
+    }
 
     const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
     
@@ -90,7 +89,7 @@ router.post('/login', loginLimiter, async (req, res) => {
 });
 
 // Register (admin only) avec validation de mot de passe
-router.post('/register', async (req, res) => {
+router.post('/register', authenticate, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const { email, password, name, role = 'client' } = req.body;
 
@@ -172,66 +171,59 @@ router.post('/reset-lockouts', authenticate, requireAdmin, async (req: AuthReque
   }
 });
 
-// Emergency reset lockouts (public endpoint with secret)
-// Usage: POST /api/auth/emergency-reset-lockouts
-// Body: { secret: "RESET_LOCKOUTS_2024" }
+// Emergency reset lockouts — nécessite RESET_LOCKOUTS_SECRET dans .env
 router.post('/emergency-reset-lockouts', async (req, res) => {
   try {
     const { secret } = req.body;
-    const expectedSecret = process.env.RESET_LOCKOUTS_SECRET || 'RESET_LOCKOUTS_2024';
-    
+    const expectedSecret = process.env.RESET_LOCKOUTS_SECRET;
+
+    if (!expectedSecret) {
+      return res.status(503).json({ error: 'Endpoint désactivé' });
+    }
     if (secret !== expectedSecret) {
       return res.status(401).json({ error: 'Secret invalide' });
     }
-    
+
     resetAllLockouts();
     logSecurityEvent('LOCKOUTS_RESET_EMERGENCY', { ip: req.ip });
-    res.json({ message: 'Tous les verrouillages de compte ont été réinitialisés avec succès' });
+    res.json({ message: 'Verrouillages réinitialisés' });
   } catch (error) {
     console.error('Emergency reset lockouts error:', error);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
-// Emergency reset admin password (public endpoint with secret)
-// Usage: POST /api/auth/emergency-reset-admin
-// Body: { secret: "RESET_ADMIN_2024", email: "admin@weboost.com", password: "Admin@weBoost123" }
+// Emergency reset admin password — nécessite RESET_ADMIN_SECRET dans .env
 router.post('/emergency-reset-admin', async (req, res) => {
   try {
-    const { secret, email = 'admin@weboost.com', password = 'Admin@weBoost123' } = req.body;
-    const expectedSecret = process.env.RESET_ADMIN_SECRET || 'RESET_ADMIN_2024';
-    
+    const { secret, email, password } = req.body;
+    const expectedSecret = process.env.RESET_ADMIN_SECRET;
+
+    if (!expectedSecret) {
+      return res.status(503).json({ error: 'Endpoint désactivé' });
+    }
     if (secret !== expectedSecret) {
       return res.status(401).json({ error: 'Secret invalide' });
     }
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email et mot de passe requis' });
+    }
 
-    // Vérifier si l'utilisateur existe
-    const userResult = await pool.query('SELECT id, email, role FROM users WHERE email = $1', [email.toLowerCase().trim()]);
-    
     const hashedPassword = await bcrypt.hash(password, 12);
-    
+    const userResult = await pool.query('SELECT id FROM users WHERE email = $1', [email.toLowerCase().trim()]);
+
     if (userResult.rows.length === 0) {
-      // Créer l'utilisateur s'il n'existe pas
       await pool.query(
         'INSERT INTO users (email, password, name, role) VALUES ($1, $2, $3, $4)',
         [email.toLowerCase().trim(), hashedPassword, 'Administrateur', 'admin']
       );
       logSecurityEvent('ADMIN_CREATED_EMERGENCY', { email, ip: req.ip });
-      res.json({ 
-        message: 'Utilisateur admin créé avec succès',
-        email,
-        password: 'Le mot de passe fourni a été défini'
-      });
     } else {
-      // Mettre à jour le mot de passe
       await pool.query('UPDATE users SET password = $1 WHERE email = $2', [hashedPassword, email.toLowerCase().trim()]);
       logSecurityEvent('ADMIN_PASSWORD_RESET_EMERGENCY', { email, userId: userResult.rows[0].id, ip: req.ip });
-      res.json({ 
-        message: 'Mot de passe admin réinitialisé avec succès',
-        email,
-        password: 'Le mot de passe fourni a été défini'
-      });
     }
+
+    res.json({ message: 'Mot de passe admin mis à jour' });
   } catch (error) {
     console.error('Emergency reset admin error:', error);
     res.status(500).json({ error: 'Erreur serveur' });

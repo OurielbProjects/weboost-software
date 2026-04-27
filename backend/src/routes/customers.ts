@@ -90,7 +90,8 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
       custom_fields = '{}',
       collaboration_start_date,
       services = '[]',
-      api_keys = '[]'
+      api_keys = '[]',
+      user_id,
     } = req.body;
 
     if (!name) {
@@ -114,7 +115,7 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
             collaboration_start_date || null,
             typeof services === 'string' ? services : JSON.stringify(services),
             typeof api_keys === 'string' ? api_keys : JSON.stringify(api_keys),
-            null, // user_id sera défini plus tard si nécessaire
+            user_id ? parseInt(user_id) : null,
             (req as AuthRequest).userId
           ]
         );
@@ -140,7 +141,8 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
       custom_fields,
       collaboration_start_date,
       services,
-      api_keys
+      api_keys,
+      user_id,
     } = req.body;
 
     const updates: string[] = [];
@@ -195,6 +197,10 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
     if (api_keys !== undefined) {
       updates.push(`api_keys = $${paramCount++}`);
       values.push(typeof api_keys === 'string' ? api_keys : JSON.stringify(api_keys));
+    }
+    if (user_id !== undefined) {
+      updates.push(`user_id = $${paramCount++}`);
+      values.push(user_id ? parseInt(user_id) : null);
     }
 
     if (updates.length === 0) {

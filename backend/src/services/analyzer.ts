@@ -1,4 +1,6 @@
 import axios from 'axios';
+import https from 'https';
+import { TLSSocket } from 'tls';
 import { pool } from '../database/connection';
 
 // Configuration PageSpeed Insights API
@@ -289,6 +291,105 @@ export function filterBrokenLinks(brokenLinks: any[], baseUrl: string): any[] {
   });
 }
 
+// Vérifie le certificat SSL d'un site
+export async function checkSSLCertificate(url: string): Promise<any> {
+  try {
+    const urlObj = new URL(url);
+
+    if (urlObj.protocol !== 'https:') {
+      return {
+        hasSSL: false,
+        valid: false,
+        error: 'Site non sécurisé (HTTP uniquement)',
+        checkedAt: new Date().toISOString(),
+      };
+    }
+
+    return new Promise((resolve) => {
+      const req = https.request(
+        {
+          hostname: urlObj.hostname,
+          port: 443,
+          path: '/',
+          method: 'HEAD',
+          rejectUnauthorized: false,
+          timeout: 10000,
+        },
+        (res) => {
+          const socket = res.socket as TLSSocket;
+          res.resume();
+
+          if (!socket || typeof socket.getPeerCertificate !== 'function') {
+            resolve({
+              hasSSL: true,
+              valid: false,
+              error: 'Impossible de lire le certificat',
+              checkedAt: new Date().toISOString(),
+            });
+            return;
+          }
+
+          const cert = socket.getPeerCertificate();
+
+          if (!cert || !cert.valid_to) {
+            resolve({
+              hasSSL: true,
+              valid: false,
+              error: 'Certificat non disponible',
+              checkedAt: new Date().toISOString(),
+            });
+            return;
+          }
+
+          const expiryDate = new Date(cert.valid_to);
+          const now = new Date();
+          const daysUntilExpiry = Math.floor(
+            (expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+          );
+
+          resolve({
+            hasSSL: true,
+            valid: daysUntilExpiry > 0,
+            expiryDate: expiryDate.toISOString(),
+            daysUntilExpiry,
+            issuer: cert.issuer?.O || cert.issuer?.CN || 'Inconnu',
+            subject: cert.subject?.CN || urlObj.hostname,
+            checkedAt: new Date().toISOString(),
+          });
+        }
+      );
+
+      req.on('error', (err: Error) => {
+        resolve({
+          hasSSL: false,
+          valid: false,
+          error: err.message,
+          checkedAt: new Date().toISOString(),
+        });
+      });
+
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({
+          hasSSL: false,
+          valid: false,
+          error: 'Timeout',
+          checkedAt: new Date().toISOString(),
+        });
+      });
+
+      req.end();
+    });
+  } catch (error: any) {
+    return {
+      hasSSL: false,
+      valid: false,
+      error: error.message,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+}
+
 // Fonction pour vérifier le statut du serveur
 export async function checkServerStatus(url: string): Promise<any> {
   try {
@@ -355,35 +456,30 @@ export async function updateProjectData(projectId: number) {
 
     console.log(`🔍 Analyse du projet ${project.domain} (${url})...`);
 
-    // Analyser les performances avec la clé du client ou la clé globale
-    const performanceData = await analyzeSitePerformance(url, pagespeedKey);
-    
-    // Vérifier les liens cassés
-    const brokenLinks = await checkBrokenLinks(url);
-    
-    // Vérifier le statut du serveur
-    const serverStatus = await checkServerStatus(url);
+    // Analyser les performances, liens cassés, statut serveur et SSL en parallèle
+    const [performanceData, brokenLinks, serverStatus, sslData] = await Promise.all([
+      analyzeSitePerformance(url, pagespeedKey),
+      checkBrokenLinks(url),
+      checkServerStatus(url),
+      checkSSLCertificate(url),
+    ]);
 
     // Calculer le score de santé
-    let healthScore = 100;
-    
-    if (performanceData) {
-      healthScore = performanceData.score;
-    }
-    
-    // Réduire le score si des liens sont cassés
+    let healthScore = performanceData ? performanceData.score : 100;
+
     if (brokenLinks.length > 0) {
-      healthScore = Math.max(0, healthScore - (brokenLinks.length * 2));
+      healthScore = Math.max(0, healthScore - brokenLinks.length * 2);
     }
-    
-    // Réduire le score si le serveur est inactif
     if (serverStatus.status !== 'active') {
       healthScore = Math.max(0, healthScore - 20);
+    }
+    if (sslData.hasSSL && sslData.daysUntilExpiry !== undefined && sslData.daysUntilExpiry < 14) {
+      healthScore = Math.max(0, healthScore - 10);
     }
 
     // Générer les alertes
     const alerts: any[] = [];
-    
+
     if (brokenLinks.length > 0) {
       alerts.push({
         type: 'broken_links',
@@ -393,7 +489,7 @@ export async function updateProjectData(projectId: number) {
         createdAt: new Date().toISOString(),
       });
     }
-    
+
     if (serverStatus.status !== 'active') {
       alerts.push({
         type: 'server_down',
@@ -402,12 +498,31 @@ export async function updateProjectData(projectId: number) {
         createdAt: new Date().toISOString(),
       });
     }
-    
+
     if (performanceData && performanceData.performance < 50) {
       alerts.push({
         type: 'low_performance',
         message: `Performance faible (${performanceData.performance}/100)`,
         severity: 'medium',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    if (!sslData.hasSSL) {
+      alerts.push({
+        type: 'no_ssl',
+        message: 'Site non sécurisé — pas de certificat HTTPS',
+        severity: 'high',
+        createdAt: new Date().toISOString(),
+      });
+    } else if (sslData.daysUntilExpiry !== undefined && sslData.daysUntilExpiry < 30) {
+      alerts.push({
+        type: 'ssl_expiring',
+        message:
+          sslData.daysUntilExpiry <= 0
+            ? 'Certificat SSL expiré !'
+            : `Certificat SSL expire dans ${sslData.daysUntilExpiry} jour(s)`,
+        severity: sslData.daysUntilExpiry <= 0 ? 'critical' : sslData.daysUntilExpiry < 7 ? 'high' : 'medium',
         createdAt: new Date().toISOString(),
       });
     }
@@ -420,16 +535,48 @@ export async function updateProjectData(projectId: number) {
         broken_links = $3,
         server_status = $4,
         alerts = $5,
+        ssl_data = $6,
+        last_analyzed_at = CURRENT_TIMESTAMP,
         updated_at = CURRENT_TIMESTAMP
-        WHERE id = $6`,
+        WHERE id = $7`,
       [
         healthScore,
         JSON.stringify(performanceData || {}),
         JSON.stringify(brokenLinks),
         JSON.stringify(serverStatus),
         JSON.stringify(alerts),
+        JSON.stringify(sslData),
         projectId,
       ]
+    );
+
+    // Sauvegarder un snapshot pour l'historique
+    await pool.query(
+      `INSERT INTO project_snapshots (
+        project_id, health_score, performance_score, accessibility_score,
+        seo_score, best_practices_score, broken_links_count,
+        server_status, response_time, ssl_valid, ssl_days_until_expiry
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        projectId,
+        healthScore,
+        performanceData?.performance ?? null,
+        performanceData?.accessibility ?? null,
+        performanceData?.seo ?? null,
+        performanceData?.bestPractices ?? null,
+        brokenLinks.length,
+        serverStatus.status || 'unknown',
+        serverStatus.responseTime ?? null,
+        sslData.valid ?? false,
+        sslData.daysUntilExpiry ?? null,
+      ]
+    );
+
+    // Supprimer les snapshots de plus de 30 jours
+    await pool.query(
+      `DELETE FROM project_snapshots
+       WHERE project_id = $1 AND recorded_at < NOW() - INTERVAL '30 days'`,
+      [projectId]
     );
 
     console.log(`✅ Projet ${project.domain} analysé - Score: ${healthScore}/100`);
@@ -439,6 +586,7 @@ export async function updateProjectData(projectId: number) {
       performanceData,
       brokenLinks,
       serverStatus,
+      sslData,
       alerts,
     };
   } catch (error: any) {

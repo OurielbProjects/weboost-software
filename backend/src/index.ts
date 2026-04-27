@@ -24,6 +24,7 @@ import { migrateCompanyNumber } from './database/migrate-company-number';
 import { migrateApiKeys } from './database/migrate-api-keys';
 import { migrateEmailSettings } from './database/migrate-email-settings';
 import { migrateInvoices } from './database/migrate-invoices';
+import { migrateSSLAndHistory } from './database/migrate-ssl-history';
 import { securityHeaders, apiLimiter, validateInput } from './middleware/security';
 
 dotenv.config();
@@ -88,6 +89,7 @@ initializeDatabase()
   .then(() => migrateApiKeys())
   .then(() => migrateEmailSettings())
   .then(() => migrateInvoices())
+  .then(() => migrateSSLAndHistory())
   .then(() => {
     console.log('✅ Database initialized');
     app.listen(PORT, () => {

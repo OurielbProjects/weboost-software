@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
-import { ArrowLeft, ExternalLink, TrendingUp, AlertTriangle, Activity, Server, Link as LinkIcon, Gauge, Bell, Mail } from 'lucide-react';
+import { useAuthStore } from '../store/authStore';
+import {
+  ArrowLeft, ExternalLink, TrendingUp, AlertTriangle, Activity,
+  Server, Link as LinkIcon, Gauge, Bell, Mail, Shield, ShieldOff,
+  ShieldAlert, RefreshCw, Clock, History,
+} from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 
 interface Project {
@@ -16,7 +21,24 @@ interface Project {
   performance_data?: any;
   alerts?: any[];
   server_status?: any;
+  ssl_data?: any;
   health_score?: number;
+  last_analyzed_at?: string;
+}
+
+interface Snapshot {
+  id: number;
+  health_score: number;
+  performance_score: number | null;
+  accessibility_score: number | null;
+  seo_score: number | null;
+  best_practices_score: number | null;
+  broken_links_count: number;
+  server_status: string;
+  response_time: number | null;
+  ssl_valid: boolean;
+  ssl_days_until_expiry: number | null;
+  recorded_at: string;
 }
 
 interface Notification {
@@ -31,12 +53,15 @@ interface Notification {
 export default function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuthStore();
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeSuccess, setAnalyzeSuccess] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [_saving, setSaving] = useState(false);
   const [trafficFilter, setTrafficFilter] = useState<'today' | 'yesterday' | 'week' | 'month'>('today');
+  const [history, setHistory] = useState<Snapshot[]>([]);
 
   const fetchProject = async () => {
     try {
@@ -55,12 +80,40 @@ export default function ProjectDetail() {
   };
 
 
+  const fetchHistory = async () => {
+    try {
+      const response = await axios.get(`/api/projects/${id}/history`);
+      setHistory(response.data.history || []);
+    } catch (error) {
+      console.error('Error fetching history:', error);
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (analyzing) return;
+    setAnalyzing(true);
+    setAnalyzeSuccess(false);
+    try {
+      await axios.post(`/api/projects/${id}/analyze`);
+      // Attendre 25 secondes puis rafraîchir (l'analyse tourne en arrière-plan)
+      setTimeout(async () => {
+        await fetchProject();
+        await fetchHistory();
+        setAnalyzing(false);
+        setAnalyzeSuccess(true);
+        setTimeout(() => setAnalyzeSuccess(false), 3000);
+      }, 25000);
+    } catch (error) {
+      console.error('Error analyzing project:', error);
+      setAnalyzing(false);
+    }
+  };
+
   useEffect(() => {
     if (id) {
       fetchProject();
       fetchNotifications();
-      // Ne plus lancer l'analyse automatiquement - les données sont mises à jour toutes les heures
-      // L'utilisateur peut toujours lancer une analyse manuelle via le bouton si nécessaire
+      fetchHistory();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -109,33 +162,58 @@ export default function ProjectDetail() {
     <div>
       <div className="mb-6">
         <button
-          onClick={() => navigate('/projects')}
+          onClick={() => navigate(user?.role === 'client' ? '/' : '/projects')}
           className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 mb-4"
         >
           <ArrowLeft size={20} />
-          Retour aux projets
+          Retour
         </button>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">{project.domain}</h1>
             {project.customer_name && (
-              <p className="text-gray-600 dark:text-gray-400 mt-1">Client: {project.customer_name}</p>
+              <p className="text-gray-600 dark:text-gray-400 mt-1">Client : {project.customer_name}</p>
+            )}
+            {project.last_analyzed_at && (
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-1 flex items-center gap-1">
+                <Clock size={12} />
+                Dernière analyse : {new Date(project.last_analyzed_at).toLocaleString('fr-FR', {
+                  day: '2-digit', month: '2-digit', year: '2-digit',
+                  hour: '2-digit', minute: '2-digit',
+                })}
+              </p>
             )}
           </div>
-          <a
-            href={project.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-primary flex items-center gap-2"
-          >
-            <ExternalLink size={18} />
-            Visiter le site
-          </a>
+          <div className="flex items-center gap-3">
+            {user?.role === 'admin' && (
+              <button
+                onClick={handleAnalyze}
+                disabled={analyzing}
+                className={`btn flex items-center gap-2 ${
+                  analyzeSuccess
+                    ? 'btn-secondary text-green-600 dark:text-green-400'
+                    : 'btn-secondary'
+                }`}
+              >
+                <RefreshCw size={18} className={analyzing ? 'animate-spin' : ''} />
+                {analyzing ? 'Analyse en cours...' : analyzeSuccess ? 'Terminé !' : 'Analyser'}
+              </button>
+            )}
+            <a
+              href={project.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-primary flex items-center gap-2"
+            >
+              <ExternalLink size={18} />
+              Visiter le site
+            </a>
+          </div>
         </div>
       </div>
 
       {/* Score de santé */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
         <div className={`card ${analyzing ? 'animate-pulse' : ''}`}>
           <div className="flex items-center justify-between">
             <div>
@@ -217,6 +295,43 @@ export default function ProjectDetail() {
               </div>
             </div>
           )}
+        </div>
+
+        {/* SSL */}
+        <div className="card">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-gray-600 dark:text-gray-400">SSL</p>
+              {project.ssl_data && Object.keys(project.ssl_data).length > 0 ? (
+                <>
+                  <p className={`text-lg font-bold mt-2 ${
+                    project.ssl_data.hasSSL && project.ssl_data.valid && (project.ssl_data.daysUntilExpiry ?? 999) >= 30
+                      ? 'text-green-600 dark:text-green-400'
+                      : project.ssl_data.hasSSL && (project.ssl_data.daysUntilExpiry ?? 0) >= 0
+                      ? 'text-yellow-600 dark:text-yellow-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}>
+                    {project.ssl_data.hasSSL
+                      ? project.ssl_data.valid
+                        ? `${project.ssl_data.daysUntilExpiry ?? '?'}j`
+                        : 'Expiré'
+                      : 'Absent'}
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    {project.ssl_data.hasSSL ? 'avant expiration' : 'pas de HTTPS'}
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-gray-400 dark:text-gray-500 mt-2">Non vérifié</p>
+              )}
+            </div>
+            {project.ssl_data?.hasSSL && project.ssl_data?.valid && (project.ssl_data?.daysUntilExpiry ?? 999) >= 30
+              ? <Shield size={36} className="text-green-500 dark:text-green-400" />
+              : project.ssl_data?.hasSSL && (project.ssl_data?.daysUntilExpiry ?? 0) >= 0
+              ? <ShieldAlert size={36} className="text-yellow-500 dark:text-yellow-400" />
+              : <ShieldOff size={36} className="text-red-500 dark:text-red-400" />
+            }
+          </div>
         </div>
       </div>
 
@@ -485,41 +600,152 @@ export default function ProjectDetail() {
         </div>
       )}
 
-      {/* Statut serveur */}
+      {/* Statut serveur + SSL détaillé */}
       <div className={`card mb-8 ${analyzing ? 'animate-pulse' : ''}`}>
         <div className="flex items-center gap-3 mb-6">
           <Server className="text-primary-600 dark:text-primary-400" size={24} />
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Statut serveur</h2>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Serveur & Sécurité</h2>
         </div>
         {analyzing ? (
           <div className="text-center py-8 text-primary-600 dark:text-primary-400">
             <div className="animate-spin inline-block w-6 h-6 border-4 border-current border-t-transparent rounded-full mb-2"></div>
-            <p className="animate-pulse text-sm">Vérification du serveur...</p>
-          </div>
-        ) : project.server_status && Object.keys(project.server_status).length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">Statut</p>
-              <p className={`text-lg font-semibold ${
-                project.server_status.status === 'active' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
-              }`}>
-                {project.server_status.status === 'active' ? 'Actif' : 'Inactif'}
-              </p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">Temps de réponse</p>
-              <p className="text-lg font-semibold">
-                {project.server_status.responseTime || 'N/A'}ms
-              </p>
-            </div>
+            <p className="animate-pulse text-sm">Vérification en cours...</p>
           </div>
         ) : (
-          <div className="text-center py-8 text-gray-600 dark:text-gray-400">
-            <p>Aucune donnée de serveur disponible</p>
-            <p className="text-sm mt-2">Les données seront collectées automatiquement</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            {/* Serveur */}
+            <div>
+              <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Serveur</h3>
+              {project.server_status && Object.keys(project.server_status).length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-gray-600 dark:text-gray-400">Statut</span>
+                    <span className={`font-semibold ${
+                      project.server_status.status === 'active' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
+                    }`}>
+                      {project.server_status.status === 'active' ? 'En ligne' : 'Hors ligne'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-gray-600 dark:text-gray-400">Temps de réponse</span>
+                    <span className={`font-semibold ${
+                      (project.server_status.responseTime ?? 0) < 500 ? 'text-green-600 dark:text-green-400' :
+                      (project.server_status.responseTime ?? 0) < 1500 ? 'text-yellow-600 dark:text-yellow-400' :
+                      'text-red-600 dark:text-red-400'
+                    }`}>
+                      {project.server_status.responseTime ?? 'N/A'}ms
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-gray-600 dark:text-gray-400">Code HTTP</span>
+                    <span className="font-mono text-sm text-gray-700 dark:text-gray-300">
+                      {project.server_status.httpStatus ?? 'N/A'}
+                    </span>
+                  </div>
+                  {project.server_status.checkedAt && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600 dark:text-gray-400">Vérifié le</span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {new Date(project.server_status.checkedAt).toLocaleString('fr-FR')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-400 dark:text-gray-500">Données non disponibles</p>
+              )}
+            </div>
+
+            {/* SSL */}
+            <div>
+              <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Certificat SSL</h3>
+              {project.ssl_data && Object.keys(project.ssl_data).length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-gray-600 dark:text-gray-400">Statut</span>
+                    <span className={`font-semibold ${
+                      project.ssl_data.hasSSL && project.ssl_data.valid ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
+                    }`}>
+                      {project.ssl_data.hasSSL
+                        ? project.ssl_data.valid ? 'Valide' : 'Expiré'
+                        : 'Absent (HTTP)'}
+                    </span>
+                  </div>
+                  {project.ssl_data.daysUntilExpiry !== undefined && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600 dark:text-gray-400">Expire dans</span>
+                      <span className={`font-semibold ${
+                        project.ssl_data.daysUntilExpiry <= 0 ? 'text-red-600 dark:text-red-400' :
+                        project.ssl_data.daysUntilExpiry < 30 ? 'text-yellow-600 dark:text-yellow-400' :
+                        'text-green-600 dark:text-green-400'
+                      }`}>
+                        {project.ssl_data.daysUntilExpiry <= 0
+                          ? 'Expiré !'
+                          : `${project.ssl_data.daysUntilExpiry} jour(s)`}
+                      </span>
+                    </div>
+                  )}
+                  {project.ssl_data.expiryDate && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600 dark:text-gray-400">Date d'expiration</span>
+                      <span className="text-sm text-gray-700 dark:text-gray-300">
+                        {new Date(project.ssl_data.expiryDate).toLocaleDateString('fr-FR')}
+                      </span>
+                    </div>
+                  )}
+                  {project.ssl_data.issuer && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600 dark:text-gray-400">Émetteur</span>
+                      <span className="text-sm text-gray-700 dark:text-gray-300 truncate max-w-[180px]">
+                        {project.ssl_data.issuer}
+                      </span>
+                    </div>
+                  )}
+                  {project.ssl_data.subject && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600 dark:text-gray-400">Domaine couvert</span>
+                      <span className="text-sm font-mono text-gray-700 dark:text-gray-300 truncate max-w-[180px]">
+                        {project.ssl_data.subject}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-400 dark:text-gray-500">Données non disponibles — en attente de la prochaine analyse</p>
+              )}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Historique de santé */}
+      {history.length > 0 && (
+        <div className="card mb-8">
+          <div className="flex items-center gap-3 mb-6">
+            <History className="text-primary-600 dark:text-primary-400" size={24} />
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Historique (30 derniers jours)</h2>
+          </div>
+          <ResponsiveContainer width="100%" height={280}>
+            <LineChart data={history.map((s) => ({
+              date: new Date(s.recorded_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }),
+              'Santé': s.health_score,
+              'Performance': s.performance_score ?? undefined,
+              'SEO': s.seo_score ?? undefined,
+              'Accessibilité': s.accessibility_score ?? undefined,
+            }))}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" className="dark:stroke-gray-700" />
+              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+              <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Legend />
+              <Line type="monotone" dataKey="Santé" stroke="#0ea5e9" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="Performance" stroke="#8b5cf6" strokeWidth={1.5} dot={false} strokeDasharray="4 2" />
+              <Line type="monotone" dataKey="SEO" stroke="#22c55e" strokeWidth={1.5} dot={false} strokeDasharray="4 2" />
+              <Line type="monotone" dataKey="Accessibilité" stroke="#f59e0b" strokeWidth={1.5} dot={false} strokeDasharray="4 2" />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
 
       {/* Configuration des notifications */}
       <div className="card">
