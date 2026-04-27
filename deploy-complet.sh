@@ -69,16 +69,13 @@ npm run build
 cd ..
 
 info "Étape 3: Création de l'archive..."
-tar -czf weboost-deploy.tar.gz \
+# NOTE: le .env local n'est PAS inclus — le serveur garde son propre .env avec JWT_SECRET et SENDGRID_API_KEY
+tar --exclude='node_modules' --exclude='*.log' --exclude='.git' -czf weboost-deploy.tar.gz \
     backend/dist \
     backend/package.json \
     backend/package-lock.json \
-    backend/.env \
     frontend/dist \
-    ecosystem.config.js \
-    --exclude='node_modules' \
-    --exclude='*.log' \
-    --exclude='.git'
+    ecosystem.config.js
 
 info "Étape 4: Transfert vers le serveur..."
 scp weboost-deploy.tar.gz $SERVER_USER@$SERVER_IP:/tmp/
