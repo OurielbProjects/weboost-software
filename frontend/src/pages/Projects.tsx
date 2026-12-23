@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
-import { Plus, ExternalLink, AlertTriangle, CheckCircle, XCircle, Trash2, Edit2 } from 'lucide-react';
+import { Plus, ExternalLink, AlertTriangle, CheckCircle, XCircle, Trash2, Edit2, UserCheck, UserX } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
 interface Project {
@@ -11,6 +11,7 @@ interface Project {
   status: string;
   customer_id?: number;
   customer_name?: string;
+  is_active_client?: boolean;
   traffic_data?: any;
   broken_links?: any[];
   performance_data?: any;
@@ -161,9 +162,24 @@ export default function Projects() {
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                   {project.domain}
                 </h3>
-                {project.customer_name && (
-                  <p className="text-sm text-gray-500 dark:text-gray-400">{project.customer_name}</p>
-                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {project.customer_name && (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">{project.customer_name}</p>
+                  )}
+                  {project.customer_id && (
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
+                      project.is_active_client !== false
+                        ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                        : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                    }`}>
+                      {project.is_active_client !== false ? (
+                        <><UserCheck size={11} /> Actif</>
+                      ) : (
+                        <><UserX size={11} /> Ancien client</>
+                      )}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                 <a

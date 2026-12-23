@@ -14,51 +14,41 @@ import {
   Settings as SettingsIcon,
   Menu,
   X,
+  Zap,
+  Lock, Bot
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 
 export default function Layout() {
-  const navigate = useNavigate();
-  const location = useLocation();
+  const navigate   = useNavigate();
+  const location   = useLocation();
   const { user, logout } = useAuthStore();
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode]           = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const inactivityTimerRef = useRef<number | null>(null);
-  const INACTIVITY_LIMIT = 10 * 60 * 1000; // 10 minutes
+  const inactivityTimerRef                 = useRef<number | null>(null);
+  const INACTIVITY_LIMIT                   = 10 * 60 * 1000;
 
   useEffect(() => {
     const isDark = localStorage.getItem('darkMode') === 'true';
     setDarkMode(isDark);
-    if (isDark) {
-      document.documentElement.classList.add('dark');
-    }
+    if (isDark) document.documentElement.classList.add('dark');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleDarkMode = () => {
-    const newDarkMode = !darkMode;
-    setDarkMode(newDarkMode);
-    localStorage.setItem('darkMode', String(newDarkMode));
-    if (newDarkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    const next = !darkMode;
+    setDarkMode(next);
+    localStorage.setItem('darkMode', String(next));
+    document.documentElement.classList.toggle('dark', next);
   };
 
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [location.pathname]);
+  useEffect(() => { setMobileMenuOpen(false); }, [location.pathname]);
 
   useEffect(() => {
     if (!user) return;
-
     const events = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'];
-
-    const resetTimer = () => {
-      if (inactivityTimerRef.current) {
-        window.clearTimeout(inactivityTimerRef.current);
-      }
+    const reset = () => {
+      if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current);
       inactivityTimerRef.current = window.setTimeout(() => {
         setMobileMenuOpen(false);
         logout();
@@ -66,65 +56,139 @@ export default function Layout() {
         navigate('/login');
       }, INACTIVITY_LIMIT);
     };
-
-    events.forEach((event) => window.addEventListener(event, resetTimer));
-    resetTimer();
-
+    events.forEach((ev) => window.addEventListener(ev, reset));
+    reset();
     return () => {
-      if (inactivityTimerRef.current) {
-        window.clearTimeout(inactivityTimerRef.current);
-      }
-      events.forEach((event) => window.removeEventListener(event, resetTimer));
+      if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current);
+      events.forEach((ev) => window.removeEventListener(ev, reset));
     };
   }, [logout, navigate, user]);
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
-  };
+  const handleLogout = () => { logout(); navigate('/login'); };
 
   const adminItems = [
-    { icon: LayoutDashboard, label: 'Dashboard', path: '/' },
-    { icon: FolderKanban, label: 'Projects', path: '/projects' },
-    { icon: Users, label: 'Customers', path: '/customers' },
-    { icon: CheckSquare, label: 'CheckList', path: '/checklist' },
-    { icon: Ticket, label: 'Tickets', path: '/tickets' },
-    { icon: FileText, label: 'Rapports', path: '/reports' },
-    { icon: SettingsIcon, label: 'Paramètres', path: '/settings' },
-    { icon: UserCog, label: 'Users', path: '/users' },
+    { icon: LayoutDashboard, label: 'Dashboard',   path: '/' },
+    { icon: Bot,             label: 'Agents',       path: '/agents' },
+    { icon: FolderKanban,    label: 'Projects',     path: '/projects' },
+    { icon: Users,           label: 'Customers',    path: '/customers' },
+    { icon: CheckSquare,     label: 'CheckList',    path: '/checklist' },
+    { icon: Ticket,          label: 'Tickets',      path: '/tickets' },
+    { icon: FileText,        label: 'Rapports',     path: '/reports' },
+    { icon: Lock,            label: 'Credentials',  path: '/credentials' },
+    { icon: SettingsIcon,    label: 'Paramètres',   path: '/settings' },
+    { icon: UserCog,         label: 'Users',        path: '/users' },
   ];
 
   const clientItems = [
-    { icon: LayoutDashboard, label: 'Mon espace', path: '/' },
-    { icon: FolderKanban, label: 'Mes sites', path: '/projects' },
-    { icon: Ticket, label: 'Support', path: '/tickets' },
-    { icon: SettingsIcon, label: 'Paramètres', path: '/settings' },
+    { icon: LayoutDashboard, label: 'Mon espace',   path: '/' },
+    { icon: FolderKanban,    label: 'Mes sites',    path: '/projects' },
+    { icon: Ticket,          label: 'Support',      path: '/tickets' },
+    { icon: SettingsIcon,    label: 'Paramètres',   path: '/settings' },
   ];
 
   const menuItems = user?.role === 'admin' ? adminItems : clientItems;
 
+  /* ── Brand mark ── */
   const brand = (
-    <div
-      className="text-xl font-bold"
-      style={{
-        fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-        letterSpacing: '-0.5px',
-      }}
-    >
-      <span className="text-[#06b6d4]">W</span>
-      <span className="text-gray-900 dark:text-white">eboost</span>
-      <span className="text-[#06b6d4]">.</span>
+    <div className="flex items-center">
+      {/* dark mode → logo-dark.png (WE en blanc) ; light mode → logo-light.png (WE en noir) */}
+      <img
+        src={darkMode ? '/logo-dark.png' : '/logo-light.png'}
+        alt="WeBoost"
+        className="h-9 w-auto object-contain"
+        onError={(e) => {
+          /* fallback texte si l'image n'est pas encore uploadée */
+          (e.currentTarget as HTMLImageElement).style.display = 'none';
+          (e.currentTarget.nextElementSibling as HTMLElement)!.style.display = 'flex';
+        }}
+      />
+      {/* Fallback visible seulement si l'image est manquante */}
+      <div className="items-center gap-2" style={{ display: 'none' }}>
+        <div
+          className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: 'linear-gradient(135deg,#06b6d4,#6366f1)', boxShadow: '0 0 16px rgba(6,182,212,0.4)' }}
+        >
+          <Zap size={16} className="text-white" />
+        </div>
+        <span className="text-xl font-bold tracking-tight" style={{ letterSpacing: '-0.5px' }}>
+          <span className="text-primary-400">W</span>
+          <span className="text-gray-900 dark:text-white">eboost</span>
+          <span className="text-primary-400">.</span>
+        </span>
+      </div>
+    </div>
+  );
+
+  /* ── Sidebar content ── */
+  const sidebarContent = (
+    <div className="flex flex-col h-full">
+      {/* Logo area */}
+      <div className="p-5 hidden lg:flex items-center border-b border-gray-200 dark:border-white/[0.06]">
+        {brand}
+      </div>
+
+      {/* Nav */}
+      <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
+        {menuItems.map((item) => {
+          const Icon    = item.icon;
+          const isActive = location.pathname === item.path ||
+                          (item.path !== '/' && location.pathname.startsWith(item.path));
+          return (
+            <button
+              key={item.path}
+              onClick={() => { navigate(item.path); setMobileMenuOpen(false); }}
+              className={`nav-item ${isActive ? 'nav-item-active' : 'nav-item-idle'}`}
+            >
+              <Icon size={18} className={isActive ? 'text-primary-400' : ''} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Bottom user strip */}
+      <div
+        className="p-4 border-t border-gray-200 dark:border-white/[0.06]"
+        style={{ background: 'transparent' }}
+      >
+        <div className="flex items-center gap-3 mb-3 min-w-0">
+          <div
+            className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-xs font-bold text-white"
+            style={{ background: 'linear-gradient(135deg,#06b6d4,#6366f1)' }}
+          >
+            {user?.name?.charAt(0).toUpperCase() ?? '?'}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{user?.name}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-500 truncate">{user?.email}</p>
+          </div>
+          <button
+            onClick={toggleDarkMode}
+            className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors hidden lg:flex flex-shrink-0"
+            aria-label="Basculer le mode"
+          >
+            {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+        </div>
+        <button
+          onClick={handleLogout}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+        >
+          <LogOut size={16} />
+          <span>Déconnexion</span>
+        </button>
+      </div>
     </div>
   );
 
   return (
     <>
-      {/* Mobile Top Bar - Fixed at top */}
-      <header className="lg:hidden fixed top-0 left-0 right-0 z-50 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 h-14 flex items-center justify-between px-4">
+      {/* ── Mobile top bar ── */}
+      <header className="lg:hidden fixed top-0 left-0 right-0 z-50 h-14 flex items-center justify-between px-4 bg-white dark:bg-surface-800/90 border-b border-gray-200 dark:border-white/[0.06]" style={{ backdropFilter: 'blur(12px)' }}>
         <button
-          onClick={() => setMobileMenuOpen((prev) => !prev)}
-          className="p-2 -ml-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200"
-          aria-label="Ouvrir le menu"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          className="p-2 -ml-1 rounded-xl hover:bg-gray-100 dark:hover:bg-white/[0.06] text-gray-700 dark:text-gray-300 transition-colors"
+          aria-label="Menu"
         >
           {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
@@ -132,97 +196,46 @@ export default function Layout() {
         <div className="flex items-center gap-1">
           <button
             onClick={toggleDarkMode}
-            className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200"
-            aria-label="Basculer le mode"
+            className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-white/[0.06] text-gray-500 dark:text-gray-400 transition-colors"
           >
             {darkMode ? <Sun size={18} /> : <Moon size={18} />}
           </button>
           <button
             onClick={handleLogout}
-            className="p-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 text-red-600 dark:text-red-400"
-            aria-label="Déconnexion"
+            className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-500/10 text-red-500 dark:text-red-400 transition-colors"
           >
             <LogOut size={18} />
           </button>
         </div>
       </header>
 
-      {/* Overlay for mobile menu */}
+      {/* ── Mobile overlay ── */}
       {mobileMenuOpen && (
         <div
-          className="lg:hidden fixed inset-0 bg-black/50 z-40"
+          className="lg:hidden fixed inset-0 bg-black/60 z-40"
+          style={{ backdropFilter: 'blur(4px)' }}
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Desktop Layout Container */}
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 w-full">
-        <div className="flex flex-col lg:flex-row h-full min-h-screen">
-          {/* Sidebar - Hidden on mobile when closed */}
-          <aside
-            className={`fixed lg:relative top-14 lg:top-0 left-0 z-[60] lg:z-auto w-64 h-[calc(100vh-56px)] lg:h-screen bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 transform lg:transform-none transition-transform duration-300 ease-in-out flex-shrink-0 ${
-              mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-            }`}
-          >
-            <div className="flex flex-col h-full">
-              <div className="p-6 border-b border-gray-200 dark:border-gray-700 hidden lg:block">
-                <div className="flex items-center mb-2">{brand}</div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">Websites Manager</p>
-              </div>
+      {/* ── Page shell ── */}
+      <div className="min-h-screen bg-gray-50 dark:bg-surface-900">
 
-              <nav className="flex-1 px-4 pb-4 space-y-2 overflow-y-auto lg:pt-4" style={{ paddingTop: '2rem' }}>
-                {menuItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = location.pathname === item.path;
-                  return (
-                    <button
-                      key={item.path}
-                      onClick={() => {
-                        navigate(item.path);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                        isActive
-                          ? 'bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-300'
-                          : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
-                      }`}
-                    >
-                      <Icon size={20} />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
+        {/* Sidebar — always fixed, never scrolls */}
+        <aside
+          className={`fixed top-14 lg:top-0 left-0 z-[60] w-64 h-[calc(100vh-56px)] lg:h-screen
+                      bg-white dark:bg-surface-800/70 border-r border-gray-200 dark:border-white/[0.06]
+                      transition-transform duration-300 ease-in-out
+                      ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+          style={{ backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' }}
+        >
+          {sidebarContent}
+        </aside>
 
-              <div className="p-4 border-t border-gray-200 dark:border-gray-700">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{user?.name}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{user?.email}</p>
-                  </div>
-                  <button
-                    onClick={toggleDarkMode}
-                    className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors hidden lg:inline-flex flex-shrink-0 ml-2"
-                  >
-                    {darkMode ? <Sun size={20} /> : <Moon size={20} />}
-                  </button>
-                </div>
-                <button
-                  onClick={handleLogout}
-                  className="w-full flex items-center gap-2 px-4 py-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
-                >
-                  <LogOut size={18} />
-                  <span>Déconnexion</span>
-                </button>
-              </div>
-            </div>
-          </aside>
-
-          {/* Main content area */}
-          <main className="flex-1 pt-14 lg:pt-0 p-4 sm:p-6 lg:p-8 overflow-y-auto min-h-screen lg:min-w-0">
-            <Outlet />
-          </main>
-        </div>
+        {/* Main — offset by sidebar width on desktop */}
+        <main className="lg:ml-64 pt-14 lg:pt-0 p-4 sm:p-6 lg:p-8 min-h-screen">
+          <Outlet />
+        </main>
       </div>
     </>
   );

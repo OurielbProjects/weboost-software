@@ -9,7 +9,7 @@ const router = express.Router();
 router.get('/', authenticate, async (req: AuthRequest, res) => {
   try {
     let query = `
-      SELECT p.*, c.name as customer_name, c.email as customer_email
+      SELECT p.*, c.name as customer_name, c.email as customer_email, c.is_active_client
       FROM projects p
       LEFT JOIN customers c ON p.customer_id = c.id
     `;
@@ -49,7 +49,7 @@ router.get('/:id', authenticate, async (req: AuthRequest, res) => {
     const { id } = req.params;
     
     let query = `
-      SELECT p.*, c.name as customer_name, c.email as customer_email
+      SELECT p.*, c.name as customer_name, c.email as customer_email, c.is_active_client
       FROM projects p
       LEFT JOIN customers c ON p.customer_id = c.id
       WHERE p.id = $1

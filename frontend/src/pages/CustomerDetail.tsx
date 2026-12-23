@@ -1,10 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
-import { 
-  ArrowLeft, Mail, Phone, Globe, Calendar, FileText, MapPin, 
+import {
+  ArrowLeft, Mail, Phone, Globe, Calendar, FileText, MapPin,
   Building2, Download, Trash2, Edit2, Plus, Filter, Eye, X,
-  CheckCircle, XCircle, Clock, Euro, Key, Save
+  CheckCircle, XCircle, Clock, Euro, Key, Save, UserCheck, UserX
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
@@ -25,6 +25,7 @@ interface Customer {
   services?: string[];
   custom_fields?: any;
   api_keys?: ApiKey[];
+  is_active_client?: boolean;
 }
 
 interface Invoice {
@@ -55,6 +56,7 @@ export default function CustomerDetail() {
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [savingApiKeys, setSavingApiKeys] = useState(false);
+  const [togglingActive, setTogglingActive] = useState(false);
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
   const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
   const [invoiceViewerUrl, setInvoiceViewerUrl] = useState<string>('');
@@ -364,6 +366,21 @@ export default function CustomerDetail() {
     }
   };
 
+  const handleToggleActiveClient = async () => {
+    if (!id || !customer || user?.role !== 'admin') return;
+    setTogglingActive(true);
+    try {
+      const newValue = !customer.is_active_client;
+      await axios.put(`/api/customers/${id}`, { is_active_client: newValue });
+      setCustomer({ ...customer, is_active_client: newValue });
+    } catch (error: any) {
+      console.error('Error toggling active client:', error);
+      alert(error.response?.data?.error || 'Erreur lors de la mise à jour');
+    } finally {
+      setTogglingActive(false);
+    }
+  };
+
   const getApiKeyLabel = (type: string) => {
     switch (type) {
       case 'pagespeed':
@@ -404,7 +421,41 @@ export default function CustomerDetail() {
           <ArrowLeft size={20} />
           Retour aux clients
         </button>
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">{customer.name}</h1>
+        <div className="flex items-center gap-4 flex-wrap">
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">{customer.name}</h1>
+          {/* Badge statut client */}
+          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${
+            customer.is_active_client !== false
+              ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+              : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+          }`}>
+            {customer.is_active_client !== false ? (
+              <><UserCheck size={15} /> Client actif</>
+            ) : (
+              <><UserX size={15} /> Ancien client</>
+            )}
+          </span>
+        </div>
+        {/* Toggle admin */}
+        {user?.role === 'admin' && (
+          <button
+            onClick={handleToggleActiveClient}
+            disabled={togglingActive}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              customer.is_active_client !== false
+                ? 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400'
+                : 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-900/40'
+            }`}
+          >
+            {togglingActive ? (
+              <span>Mise à jour...</span>
+            ) : customer.is_active_client !== false ? (
+              <><UserX size={16} /> Marquer comme ancien client</>
+            ) : (
+              <><UserCheck size={16} /> Réactiver comme client actif</>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Informations du client */}

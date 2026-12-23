@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
-import { Plus, Mail, Phone, Globe, Calendar, FileText, Trash2, Edit2 } from 'lucide-react';
+import { Plus, Mail, Phone, Globe, Calendar, FileText, Trash2, Edit2, UserCheck, UserX } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
 interface ApiKey {
@@ -22,6 +22,7 @@ interface Customer {
   custom_fields?: any;
   api_keys?: ApiKey[];
   user_id?: number | null;
+  is_active_client?: boolean;
 }
 
 interface ClientUser {
@@ -181,9 +182,22 @@ export default function Customers() {
             onClick={() => navigate(`/customers/${customer.id}`)}
           >
             <div className="flex items-start justify-between mb-4">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex-1">
-                {customer.name}
-              </h3>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
+                  {customer.name}
+                </h3>
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
+                  customer.is_active_client !== false
+                    ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                    : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                }`}>
+                  {customer.is_active_client !== false ? (
+                    <><UserCheck size={11} /> Client actif</>
+                  ) : (
+                    <><UserX size={11} /> Ancien client</>
+                  )}
+                </span>
+              </div>
               {user?.role === 'admin' && (
                 <div className="flex items-center gap-2 ml-2" onClick={(e) => e.stopPropagation()}>
                   <button

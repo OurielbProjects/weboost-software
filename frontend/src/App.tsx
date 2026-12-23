@@ -11,6 +11,10 @@ import Tickets from './pages/Tickets';
 import Users from './pages/Users';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
+import Credentials from './pages/Credentials';
+import CredentialsByCustomer from './pages/CredentialsByCustomer';
+import Agents from './pages/Agents';
+import AgentDetail from './pages/AgentDetail';
 import Layout from './components/Layout';
 import PrivateRoute from './components/PrivateRoute';
 
@@ -30,6 +34,8 @@ function App() {
           }
         >
           <Route index element={<Dashboard />} />
+          <Route path="agents" element={<Agents />} />
+          <Route path="agents/:id" element={<AgentDetail />} />
           <Route path="projects" element={<Projects />} />
           <Route path="projects/:id" element={<ProjectDetail />} />
           <Route path="customers" element={<Customers />} />
@@ -37,6 +43,8 @@ function App() {
           <Route path="checklist" element={<Checklist />} />
           <Route path="tickets" element={<Tickets />} />
           <Route path="reports" element={<Reports />} />
+          <Route path="credentials" element={<Credentials />} />
+          <Route path="credentials/:customerId" element={<CredentialsByCustomer />} />
           <Route path="settings" element={<Settings />} />
           <Route path="users" element={<Users />} />
         </Route>

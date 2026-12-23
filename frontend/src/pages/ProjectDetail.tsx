@@ -270,7 +270,7 @@ export default function ProjectDetail() {
           </div>
         </div>
 
-        <div className="card relative group cursor-pointer" title={project.alerts && project.alerts.length > 0 ? `${project.alerts.length} alerte(s)` : 'Aucune alerte'}>
+        <div className="card relative group cursor-pointer z-20" title={project.alerts && project.alerts.length > 0 ? `${project.alerts.length} alerte(s)` : 'Aucune alerte'}>
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">Alertes</p>
@@ -283,7 +283,7 @@ export default function ProjectDetail() {
             <AlertTriangle size={40} className="text-primary-600 dark:text-primary-400" />
           </div>
           {project.alerts && project.alerts.length > 0 && (
-            <div className="absolute top-full left-0 mt-2 w-80 bg-white dark:bg-gray-800 rounded-lg shadow-lg p-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+            <div className="absolute top-full left-0 mt-2 w-80 bg-white dark:bg-gray-800 rounded-lg shadow-lg p-4 z-50 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
               <p className="font-semibold mb-2 text-gray-900 dark:text-gray-100">Détails des alertes :</p>
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {project.alerts.map((alert: any, index: number) => (

@@ -143,6 +143,7 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
       services,
       api_keys,
       user_id,
+      is_active_client,
     } = req.body;
 
     const updates: string[] = [];
@@ -201,6 +202,10 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
     if (user_id !== undefined) {
       updates.push(`user_id = $${paramCount++}`);
       values.push(user_id ? parseInt(user_id) : null);
+    }
+    if (is_active_client !== undefined) {
+      updates.push(`is_active_client = $${paramCount++}`);
+      values.push(Boolean(is_active_client));
     }
 
     if (updates.length === 0) {

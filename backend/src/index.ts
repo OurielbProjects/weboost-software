@@ -25,6 +25,11 @@ import { migrateApiKeys } from './database/migrate-api-keys';
 import { migrateEmailSettings } from './database/migrate-email-settings';
 import { migrateInvoices } from './database/migrate-invoices';
 import { migrateSSLAndHistory } from './database/migrate-ssl-history';
+import { migrateActiveClient } from './database/migrate-active-client';
+import { migrateCredentials } from './database/migrate-credentials';
+import credentialRoutes from './routes/credentials';
+import agentRoutes from './routes/agents';
+import { migrateAgents } from './database/migrate-agents';
 import { securityHeaders, apiLimiter, validateInput } from './middleware/security';
 
 dotenv.config();
@@ -70,6 +75,8 @@ app.use('/api/tickets', ticketRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/invoices', invoiceRoutes);
+app.use('/api/credentials', credentialRoutes);
+app.use('/api/agents', agentRoutes);
 
 // Health check
 app.get('/api/health', async (req, res) => {
@@ -90,6 +97,9 @@ initializeDatabase()
   .then(() => migrateEmailSettings())
   .then(() => migrateInvoices())
   .then(() => migrateSSLAndHistory())
+  .then(() => migrateActiveClient())
+  .then(() => migrateCredentials())
+  .then(() => migrateAgents())
   .then(() => {
     console.log('✅ Database initialized');
     app.listen(PORT, () => {
@@ -98,6 +108,9 @@ initializeDatabase()
     
     // Initialiser le planificateur de notifications
     import('./services/scheduler');
+
+    // Point du matin des agents (06:00 heure d'Israël par défaut)
+    import('./services/agents/agents').then((m) => m.scheduleAgents());
   })
   .catch((error) => {
     console.error('❌ Database initialization failed:', error);

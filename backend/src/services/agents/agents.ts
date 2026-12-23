@@ -1,0 +1,317 @@
+import cron from 'node-cron';
+import { pool } from '../../database/connection';
+import { askClaude, extractJson, isClaudeConfigured, ChatTurn } from '../ai/claude';
+import { isSumitConfigured, listSumitDocuments, summarizeDocuments } from '../connectors/sumit';
+import { isMetaConfigured, getMetaMetrics, isGoogleAdsConfigured, getGoogleAdsMetrics } from '../connectors/ads';
+
+// ============================================================
+//  Plateforme d'agents Weboost
+//  - un agent par client actif + Noa (secrétaire), Ezra (compta SUMIT), Max (conseil marketing)
+//  - chaque nuit : chaque agent lit ses données, rédige son point et propose des actions
+//  - les actions arrivent dans une file de validation : rien ne part sans validation
+// ============================================================
+
+const PALETTE = ['#4ade80', '#facc15', '#a78bfa', '#fb923c', '#f472b6', '#60a5fa', '#2dd4bf', '#f97316', '#c084fc', '#34d399'];
+
+const FIXED = [
+  { slug: 'noa', name: 'Noa', role: 'Secrétaire', type: 'secretary', color: '#22d3ee', position: 0 },
+  { slug: 'ezra', name: 'Ezra', role: 'Compta · SUMIT', type: 'accounting', color: '#fbbf24', position: 1 },
+  { slug: 'max', name: 'Max', role: 'Conseil marketing', type: 'marketing', color: '#f87171', position: 2 },
+];
+
+const STYLE = `Tu travailles pour Ouriel, fondateur de l'agence de marketing digital Weboost (Israël, clients francophones, israéliens et français).
+Tu écris en français, en tutoyant Ouriel, avec des phrases courtes et concrètes, sans jargon ni formule creuse.
+Tu n'inventes jamais un chiffre : si une donnée manque, tu le dis. Tu ne fais aucune action toi-même :
+tu proposes des actions qu'Ouriel validera ou refusera.`;
+
+const OUTPUT = `Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
+{
+  "summary": "ton point du matin en 2 à 4 phrases, comme si tu parlais à Ouriel",
+  "highlights": ["3 à 6 constats courts et chiffrés si possible"],
+  "actions": [
+    { "title": "action courte à valider (max 90 caractères)", "detail": "pourquoi, en une phrase", "kind": "task | message | info", "message": "si kind=message : le texte prêt à envoyer au client, dans sa langue" }
+  ]
+}
+Maximum 4 actions, seulement si elles sont utiles. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.`;
+
+// ---------- Création / synchronisation des agents ----------
+export async function ensureAgents() {
+  for (const f of FIXED) {
+    await pool.query(
+      `INSERT INTO agents (slug, name, role, type, color, position) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (slug) DO NOTHING`,
+      [f.slug, f.name, f.role, f.type, f.color, f.position]
+    );
+  }
+  const customers = await pool.query(`SELECT id, name FROM customers WHERE COALESCE(is_active_client, true) = true ORDER BY name`);
+  let i = 0;
+  for (const c of customers.rows) {
+    await pool.query(
+      `INSERT INTO agents (slug, name, role, type, customer_id, color, position) VALUES ($1,$2,'Agent client','client',$3,$4,$5)
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name`,
+      [`client-${c.id}`, c.name, c.id, PALETTE[i % PALETTE.length], 10 + i]
+    );
+    i++;
+  }
+  // désactive les agents des clients devenus inactifs
+  await pool.query(
+    `UPDATE agents SET enabled = false WHERE type = 'client' AND customer_id IN
+       (SELECT id FROM customers WHERE is_active_client = false)`
+  );
+}
+
+export function connectorsStatus() {
+  return {
+    claude: isClaudeConfigured(),
+    sumit: isSumitConfigured(),
+    meta: isMetaConfigured(),
+    google: isGoogleAdsConfigured(),
+  };
+}
+
+// ---------- Collecte des données de chaque agent ----------
+function cf(customer: any): Record<string, any> {
+  const v = customer?.custom_fields;
+  if (!v) return {};
+  return typeof v === 'string' ? JSON.parse(v) : v;
+}
+
+export async function clientContext(customerId: number) {
+  const c = (await pool.query(`SELECT * FROM customers WHERE id = $1`, [customerId])).rows[0];
+  if (!c) return null;
+  const fields = cf(c);
+  const [projects, tickets, invoices] = await Promise.all([
+    pool.query(`SELECT domain, url, status, health_score, alerts, ssl_data, last_analyzed_at FROM projects WHERE customer_id = $1`, [customerId]),
+    pool.query(`SELECT title, status, priority, created_at FROM tickets WHERE customer_id = $1 AND status IN ('open','in_progress') ORDER BY created_at DESC LIMIT 10`, [customerId]),
+    pool.query(`SELECT invoice_number, amount, currency, invoice_date, due_date, status FROM invoices WHERE customer_id = $1 AND status IN ('unpaid','overdue') ORDER BY due_date`, [customerId]).catch(() => ({ rows: [] })),
+  ]);
+
+  const ads: any = {};
+  if (fields.meta_ad_account_id && isMetaConfigured()) {
+    ads.meta_7_jours = await getMetaMetrics(fields.meta_ad_account_id, 'last_7d');
+    ads.meta_hier = await getMetaMetrics(fields.meta_ad_account_id, 'yesterday');
+  }
+  if (fields.google_ads_customer_id && isGoogleAdsConfigured()) {
+    ads.google_7_jours = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'LAST_7_DAYS');
+    ads.google_hier = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'YESTERDAY');
+  }
+
+  return {
+    client: {
+      nom: c.name, email: c.email, telephone: c.phone, site: c.website_url,
+      services: c.services, debut_collaboration: c.collaboration_start_date,
+      notes: fields.notes || fields.agent_notes || undefined,
+    },
+    sites: projects.rows.map((p: any) => ({
+      domaine: p.domain, statut: p.status, score_sante: p.health_score,
+      alertes: Array.isArray(p.alerts) ? p.alerts.slice(0, 5) : [],
+      ssl: p.ssl_data?.daysRemaining !== undefined ? `${p.ssl_data.daysRemaining} jours restants` : undefined,
+    })),
+    tickets_ouverts: tickets.rows,
+    factures_impayees_locales: invoices.rows,
+    publicite: ads,
+    connexions: {
+      meta: fields.meta_ad_account_id ? (isMetaConfigured() ? 'connecté' : 'compte renseigné, token Meta manquant') : 'pas de compte Meta renseigné',
+      google_ads: fields.google_ads_customer_id ? (isGoogleAdsConfigured() ? 'connecté' : 'compte renseigné, accès API manquant') : 'pas de compte Google Ads renseigné',
+    },
+  };
+}
+
+async function accountingContext() {
+  if (isSumitConfigured()) {
+    const docs = await listSumitDocuments(120, true);
+    const s = summarizeDocuments(docs);
+    return {
+      source: 'SUMIT',
+      date_du_jour: new Date().toISOString().slice(0, 10),
+      totaux_par_devise: s.totals,
+      nombre_impayees_non_echues: s.unpaidCount,
+      nombre_en_retard: s.overdueCount,
+      en_retard: s.overdue,
+      dernieres_factures: docs.slice(0, 40).map((d) => ({ client: d.customerName, numero: d.number, montant: d.amount, devise: d.currency, date: d.date?.slice(0, 10), echeance: d.dueDate?.slice(0, 10), statut: d.status, jours_retard: d.daysLate })),
+    };
+  }
+  const local = await pool.query(
+    `SELECT c.name AS client, i.invoice_number, i.amount, i.currency, i.due_date, i.status
+     FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.status IN ('unpaid','overdue') ORDER BY i.due_date`
+  ).catch(() => ({ rows: [] }));
+  return { source: 'factures enregistrées dans le logiciel (SUMIT pas encore connecté)', impayees: local.rows };
+}
+
+async function latestReports(types: string[]) {
+  const r = await pool.query(
+    `SELECT DISTINCT ON (a.id) a.name, a.role, a.type, r.summary, r.highlights, r.created_at
+     FROM agents a JOIN agent_reports r ON r.agent_id = a.id
+     WHERE a.enabled = true AND a.type = ANY($1)
+     ORDER BY a.id, r.created_at DESC`,
+    [types]
+  );
+  return r.rows;
+}
+
+async function contextFor(agent: any) {
+  if (agent.type === 'client') return clientContext(agent.customer_id);
+  if (agent.type === 'accounting') return accountingContext();
+  if (agent.type === 'marketing') {
+    return {
+      positionnement: 'Weboost : le marketing digital des francophones en Israël. Compte Instagram @weboost_il.',
+      points_des_agents_clients: await latestReports(['client']),
+    };
+  }
+  // secrétaire
+  const [checklist, tickets, pending] = await Promise.all([
+    pool.query(`SELECT title, priority, deadline FROM checklist_items WHERE completed = false ORDER BY deadline NULLS LAST LIMIT 25`),
+    pool.query(`SELECT t.title, t.priority, c.name AS client FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status IN ('open','in_progress') ORDER BY t.created_at DESC LIMIT 20`),
+    pool.query(`SELECT COUNT(*)::int AS n FROM agent_queue_items WHERE status = 'pending'`),
+  ]);
+  return {
+    date_du_jour: new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Jerusalem' }),
+    points_des_agents: await latestReports(['client', 'accounting', 'marketing']),
+    checklist_a_faire: checklist.rows,
+    tickets_ouverts: tickets.rows,
+    actions_en_attente_de_validation: pending.rows[0].n,
+  };
+}
+
+function systemFor(agent: any) {
+  const role: Record<string, string> = {
+    client: `Tu es l'agent dédié au client « ${agent.name} ». Tu surveilles ses campagnes publicitaires (Meta, Google), ses sites, ses tickets et ses factures, et tu proposes les prochaines actions utiles.`,
+    accounting: `Tu es Ezra, l'agent comptabilité. Tu fais le point sur qui a payé, qui n'a pas encore payé et qui est en retard, et tu prépares des relances polies (en hébreu pour les clients israéliens, en français pour les clients français).`,
+    marketing: `Tu es Max, conseiller marketing d'Ouriel. À partir de l'activité des clients, tu proposes des idées concrètes pour Weboost (contenu, publicité, offres) et pour les clients (optimisations, ventes additionnelles).`,
+    secretary: `Tu es Noa, la secrétaire et cheffe d'équipe. Tu fais le point général du matin : ce qui est urgent, ce qui attend sa validation, les tâches du jour. Tu commences par « Bonjour Ouriel ».`,
+  };
+  return `${STYLE}\n\n${role[agent.type]}\n${agent.instructions ? `\nConsignes d'Ouriel pour toi : ${agent.instructions}\n` : ''}`;
+}
+
+// Résumé sans IA (quand ANTHROPIC_API_KEY n'est pas encore configurée)
+function fallbackReport(agent: any, ctx: any) {
+  const highlights: string[] = [];
+  if (agent.type === 'client' && ctx) {
+    for (const s of ctx.sites || []) highlights.push(`Site ${s.domaine} : santé ${s.score_sante}/100${s.alertes?.length ? `, ${s.alertes.length} alerte(s)` : ''}`);
+    if (ctx.tickets_ouverts?.length) highlights.push(`${ctx.tickets_ouverts.length} ticket(s) ouvert(s)`);
+    if (ctx.factures_impayees_locales?.length) highlights.push(`${ctx.factures_impayees_locales.length} facture(s) impayée(s)`);
+    for (const k of Object.keys(ctx.publicite || {})) {
+      const m = ctx.publicite[k];
+      if (!m.error) highlights.push(`${k.replace(/_/g, ' ')} : ${m.leads} leads, ${m.spend} ${m.currency || ''} dépensés`);
+    }
+  }
+  if (agent.type === 'accounting' && ctx) {
+    if (ctx.en_retard) highlights.push(`${ctx.nombre_en_retard} facture(s) en retard, ${ctx.nombre_impayees_non_echues} en attente`);
+    if (ctx.impayees) highlights.push(`${ctx.impayees.length} facture(s) impayée(s) dans le logiciel`);
+  }
+  if (agent.type === 'secretary' && ctx) {
+    highlights.push(`${ctx.checklist_a_faire?.length || 0} tâche(s) dans la CheckList`, `${ctx.tickets_ouverts?.length || 0} ticket(s) ouvert(s)`);
+  }
+  return {
+    summary: highlights.length ? highlights.slice(0, 3).join('. ') + '.' : 'Rien de particulier à signaler.',
+    highlights,
+    actions: [],
+    source: 'regles',
+  };
+}
+
+// ---------- Exécution d'un agent ----------
+export async function runAgent(agentId: number) {
+  const agent = (await pool.query(`SELECT * FROM agents WHERE id = $1`, [agentId])).rows[0];
+  if (!agent || !agent.enabled) return null;
+  const ctx = await contextFor(agent);
+
+  let report: any;
+  if (isClaudeConfigured()) {
+    const text = await askClaude(
+      systemFor(agent) + '\n' + OUTPUT,
+      [{ role: 'user', content: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 60000)}\n\nFais ton point.` }],
+      1800
+    );
+    report = extractJson(text) || { summary: text.slice(0, 1200), highlights: [], actions: [] };
+    report.source = 'ai';
+  } else {
+    report = fallbackReport(agent, ctx);
+  }
+
+  // métriques gardées pour l'affichage (pubs, factures)
+  const metrics: any = {};
+  if (agent.type === 'client' && ctx) metrics.publicite = (ctx as any).publicite;
+  if (agent.type === 'accounting' && ctx) metrics.compta = { totaux: (ctx as any).totaux_par_devise, retard: (ctx as any).nombre_en_retard };
+
+  await pool.query(
+    `INSERT INTO agent_reports (agent_id, summary, highlights, metrics, source) VALUES ($1,$2,$3,$4,$5)`,
+    [agent.id, String(report.summary || ''), JSON.stringify(report.highlights || []), JSON.stringify(metrics), report.source]
+  );
+
+  for (const a of (report.actions || []).slice(0, 4)) {
+    if (!a?.title) continue;
+    const kind = ['task', 'message', 'info'].includes(a.kind) ? a.kind : 'task';
+    // évite les doublons d'une action encore en attente
+    const dup = await pool.query(`SELECT 1 FROM agent_queue_items WHERE agent_id = $1 AND status = 'pending' AND title = $2`, [agent.id, a.title]);
+    if (dup.rowCount) continue;
+    await pool.query(
+      `INSERT INTO agent_queue_items (agent_id, customer_id, title, detail, kind, payload) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [agent.id, agent.customer_id, String(a.title).slice(0, 500), a.detail || '', kind, JSON.stringify({ message: a.message || null })]
+    );
+  }
+  return report;
+}
+
+// ---------- Point du matin complet ----------
+let running = false;
+export function isRunning() { return running; }
+
+export async function runMorningBriefing(trigger: 'manual' | 'cron' = 'manual') {
+  if (running) return { alreadyRunning: true };
+  running = true;
+  const run = await pool.query(`INSERT INTO agent_runs (trigger) VALUES ($1) RETURNING id`, [trigger]);
+  const runId = run.rows[0].id;
+  const errors: string[] = [];
+  try {
+    await ensureAgents();
+    const order = await pool.query(
+      `SELECT id, name, type FROM agents WHERE enabled = true
+       ORDER BY CASE type WHEN 'client' THEN 1 WHEN 'accounting' THEN 2 WHEN 'marketing' THEN 3 ELSE 4 END, position`
+    );
+    for (const a of order.rows) {
+      try { await runAgent(a.id); }
+      catch (e: any) { errors.push(`${a.name}: ${e.response?.data?.error?.message || e.message}`); }
+    }
+    await pool.query(`UPDATE agent_runs SET status = $1, error = $2, finished_at = NOW() WHERE id = $3`, [errors.length ? 'partial' : 'done', errors.join('\n') || null, runId]);
+  } catch (e: any) {
+    await pool.query(`UPDATE agent_runs SET status = 'error', error = $1, finished_at = NOW() WHERE id = $2`, [e.message, runId]);
+  } finally {
+    running = false;
+  }
+  return { runId, errors };
+}
+
+// ---------- Conversation avec un agent ----------
+export async function chatWithAgent(agentId: number, userMessage: string) {
+  const agent = (await pool.query(`SELECT * FROM agents WHERE id = $1`, [agentId])).rows[0];
+  if (!agent) throw new Error('Agent introuvable');
+  await pool.query(`INSERT INTO agent_messages (agent_id, role, content) VALUES ($1,'user',$2)`, [agentId, userMessage]);
+
+  let answer: string;
+  if (!isClaudeConfigured()) {
+    answer = "Je ne peux pas encore te répondre : ajoute la clé ANTHROPIC_API_KEY dans backend/.env sur le serveur, puis redémarre l'appli.";
+  } else {
+    const ctx = await contextFor(agent);
+    const last = await pool.query(`SELECT summary FROM agent_reports WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1`, [agentId]);
+    const history = await pool.query(`SELECT role, content FROM agent_messages WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 20`, [agentId]);
+    const turns: ChatTurn[] = history.rows.reverse().map((m: any) => ({ role: m.role, content: m.content }));
+    const system = `${systemFor(agent)}
+Tu discutes maintenant avec Ouriel. Réponds directement, en quelques phrases ou une courte liste. Si tu proposes un message pour un client, donne-le prêt à copier.
+Ton dernier point : ${last.rows[0]?.summary || 'aucun pour l\'instant'}
+Données à jour (JSON) : ${JSON.stringify(ctx).slice(0, 50000)}`;
+    answer = await askClaude(system, turns, 1200);
+  }
+  await pool.query(`INSERT INTO agent_messages (agent_id, role, content) VALUES ($1,'assistant',$2)`, [agentId, answer]);
+  return answer;
+}
+
+// ---------- Planification : point du matin chaque jour ----------
+export function scheduleAgents() {
+  const expr = process.env.AGENTS_CRON || '0 6 * * *';
+  if (expr === 'off') return;
+  cron.schedule(expr, () => {
+    runMorningBriefing('cron').catch((e) => console.error('Agents cron error:', e));
+  }, { timezone: process.env.AGENTS_TIMEZONE || 'Asia/Jerusalem' });
+  console.log(`🤖 Agents : point du matin planifié (${expr}, ${process.env.AGENTS_TIMEZONE || 'Asia/Jerusalem'})`);
+}
