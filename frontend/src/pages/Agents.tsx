@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
 import { Play, Loader2, ArrowLeft, ArrowRight, ExternalLink } from 'lucide-react';
-import Robot from '../components/agents/Robot';
+import OfficeScene from '../components/agents/OfficeScene';
 import QueueItem, { QueueEntry } from '../components/agents/QueueItem';
 import { useAuthStore } from '../store/authStore';
 
@@ -34,32 +34,6 @@ function timeAgo(iso?: string) {
   if (!iso) return '';
   const d = new Date(iso);
   return d.toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-
-function Pod({ agent, active, big, onClick }: { agent: Agent; active: boolean; big?: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={agent.name}
-      className={`relative flex flex-col items-center gap-1 rounded-2xl border px-2 pt-3 pb-2 transition-all bg-[#0d1526]/90 text-gray-100 hover:-translate-y-0.5 ${big ? 'w-36' : 'w-[7.5rem]'}`}
-      style={{
-        borderColor: active ? agent.color : 'rgba(255,255,255,0.08)',
-        boxShadow: active ? `0 0 0 2px ${agent.color}, 0 0 34px ${agent.color}66` : 'none',
-      }}
-    >
-      <Robot color={agent.color} size={big ? 76 : 52} />
-      <span className="text-[13px] font-bold leading-tight text-center">{agent.name}</span>
-      <span className="text-[11px] text-gray-400 leading-tight text-center">{agent.role}</span>
-      {agent.pending_count > 0 ? (
-        <span className="text-[10px] font-bold rounded-full px-2" style={{ background: agent.color, color: '#04121a' }}>
-          {agent.pending_count} à valider
-        </span>
-      ) : (
-        <span className="text-[10px] text-gray-500">{agent.last_report ? 'à jour' : 'pas encore de point'}</span>
-      )}
-    </button>
-  );
 }
 
 export default function Agents() {
@@ -117,11 +91,12 @@ export default function Agents() {
     ];
   }, [data]);
 
-  const clients = order.filter((a) => a.type === 'client');
-  const secretary = order.find((a) => a.type === 'secretary');
-  const gestion = order.filter((a) => a.type === 'accounting' || a.type === 'marketing');
   const cur = order[idx % Math.max(order.length, 1)];
-  const select = (agent: Agent) => setIdx(order.findIndex((a) => a.id === agent.id));
+  const speech = !cur ? '' : cur.pending_count > 0
+    ? `J'ai ${cur.pending_count} chose${cur.pending_count > 1 ? 's' : ''} à te faire valider.`
+    : cur.last_report?.summary
+      ? cur.last_report.summary.split(/(?<=[.!?])\s/)[0]
+      : 'Pas encore de point. Lance le point du matin !';
 
   if (error) return <div className="p-6 text-red-500">{error}</div>;
   if (!data) return <div className="p-6 flex items-center gap-2 text-gray-500"><Loader2 className="animate-spin" size={18} /> Chargement du bureau…</div>;
@@ -168,28 +143,9 @@ export default function Agents() {
             <span className="text-xs text-gray-500">Clique sur un agent pour l'écouter</span>
           </div>
 
-          <div className="relative rounded-2xl overflow-hidden p-5" style={{ background: 'radial-gradient(ellipse at 50% 35%, #12223f 0%, #0a1020 75%)' }}>
-            <div aria-hidden className="absolute inset-x-[-15%] top-16 h-[640px] origin-top" style={{ transform: 'perspective(900px) rotateX(58deg)', backgroundImage: 'linear-gradient(rgba(34,211,238,0.10) 1px, transparent 1px), linear-gradient(90deg, rgba(34,211,238,0.10) 1px, transparent 1px)', backgroundSize: '60px 60px' }} />
-            <div className="relative flex flex-wrap gap-6 justify-between">
-              <div className="min-w-0 flex-[1_1_280px]">
-                <div className="text-[11px] font-bold tracking-widest text-slate-500 mb-2">PÔLE CLIENTS</div>
-                <div className="flex flex-wrap gap-3">
-                  {clients.length === 0 && <p className="text-sm text-slate-400">Ajoute des clients actifs dans Customers : chacun aura son agent.</p>}
-                  {clients.map((a) => <Pod key={a.id} agent={a} active={cur?.id === a.id} onClick={() => select(a)} />)}
-                </div>
-              </div>
-              {secretary && (
-                <div className="flex flex-col items-center justify-center flex-[0_0_auto] px-2">
-                  <div className="text-[11px] font-bold tracking-widest text-slate-500 mb-2">CHEFFE D'ÉQUIPE</div>
-                  <Pod agent={secretary} big active={cur?.id === secretary.id} onClick={() => select(secretary)} />
-                </div>
-              )}
-              <div className="flex-[0_0_auto]">
-                <div className="text-[11px] font-bold tracking-widest text-slate-500 mb-2">PÔLE GESTION</div>
-                <div className="flex flex-col gap-3">
-                  {gestion.map((a) => <Pod key={a.id} agent={a} active={cur?.id === a.id} onClick={() => select(a)} />)}
-                </div>
-              </div>
+          <div className="rounded-2xl overflow-x-auto bg-[#070c18]">
+            <div className="min-w-[720px]">
+              <OfficeScene agents={order} selectedId={cur?.id} running={data.running} speech={speech} onSelect={(id) => setIdx(order.findIndex((a) => a.id === id))} />
             </div>
           </div>
 

@@ -4,6 +4,7 @@ import axios from '../utils/api';
 import { ArrowLeft, Loader2, RefreshCw, Send, Save } from 'lucide-react';
 import Robot from '../components/agents/Robot';
 import QueueItem from '../components/agents/QueueItem';
+import { WEBOOST_SERVICES } from '../utils/services';
 
 type Tab = 'all' | 'paid' | 'unpaid' | 'overdue';
 
@@ -128,7 +129,7 @@ export default function AgentDetail() {
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false);
-  const [settings, setSettings] = useState({ instructions: '', meta: '', google: '' });
+  const [settings, setSettings] = useState({ instructions: '', meta: '', google: '', services: [] as string[] });
   const [saved, setSaved] = useState(false);
   const chatEnd = useRef<HTMLDivElement>(null);
 
@@ -137,7 +138,7 @@ export default function AgentDetail() {
       const r = await axios.get(`/api/agents/${id}`);
       setData(r.data);
       const cf = r.data.agent.custom_fields || {};
-      setSettings({ instructions: r.data.agent.instructions || '', meta: cf.meta_ad_account_id || '', google: cf.google_ads_customer_id || '' });
+      setSettings({ instructions: r.data.agent.instructions || '', meta: cf.meta_ad_account_id || '', google: cf.google_ads_customer_id || '', services: Array.isArray(r.data.agent.services) ? r.data.agent.services : [] });
     } catch (e: any) {
       setErr(e.response?.data?.error || 'Agent introuvable');
     }
@@ -151,6 +152,13 @@ export default function AgentDetail() {
   if (err) return <div className="p-6 text-red-500">{err}</div>;
   if (!data) return <div className="p-6 flex gap-2 items-center text-gray-500"><Loader2 className="animate-spin" size={18} /> Chargement…</div>;
   const a = data.agent;
+  // ce que Weboost gère pour ce client (vide = pas encore renseigné : on montre tout)
+  const svc: string[] = Array.isArray(a.services) ? a.services : [];
+  const known = svc.length > 0;
+  const showMeta = !known || svc.includes('Publicité Meta');
+  const showGoogle = !known || svc.includes('Publicité Google');
+  const showAds = showMeta || showGoogle;
+  const showSites = !known || svc.includes('Site web') || svc.includes('SEO');
 
   const rerun = async () => {
     setRunning(true);
@@ -173,8 +181,9 @@ export default function AgentDetail() {
   const saveSettings = async () => {
     await axios.put(`/api/agents/${id}`, {
       instructions: settings.instructions,
-      ...(a.customer_id ? { meta_ad_account_id: settings.meta, google_ads_customer_id: settings.google } : {}),
+      ...(a.customer_id ? { meta_ad_account_id: settings.meta, google_ads_customer_id: settings.google, services: settings.services } : {}),
     });
+    await load();
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -187,6 +196,7 @@ export default function AgentDetail() {
         <Robot color={a.color} size={64} />
         <div className="flex-1 min-w-[200px]">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{a.name}</h1>
+          {known && <div className="flex flex-wrap gap-1 mb-1">{svc.map((x) => <span key={x} className="text-[11px] font-semibold rounded-full px-2 py-0.5 bg-primary-400/15 text-primary-600 dark:text-primary-300">{x}</span>)}</div>}
           <p className="text-sm text-gray-500">{a.role}{a.website_url ? ` · ${a.website_url}` : ''}{last ? ` · dernier point ${new Date(last.created_at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</p>
         </div>
         <button onClick={rerun} disabled={running} className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60" style={{ background: 'linear-gradient(135deg,#06b6d4,#6366f1)' }}>
@@ -208,10 +218,18 @@ export default function AgentDetail() {
 
           {a.type === 'client' && (
             <>
+              {!known && (
+                <div className="rounded-2xl bg-amber-500/10 text-amber-700 dark:text-amber-300 text-sm p-3">
+                  Les services gérés pour ce client ne sont pas encore cochés : l'agent parle de tout. Coche-les dans « Réglages » pour qu'il ne te parle que de ce que tu gères.
+                </div>
+              )}
+              {showAds && (
               <section className={card + ' space-y-3'}>
                 <div className={label}>PUBLICITÉ</div>
                 <AdsBlock metrics={last?.metrics?.publicite} />
               </section>
+              )}
+              {showSites && (
               <section className={card + ' space-y-3'}>
                 <div className={label}>SITES</div>
                 {(data.projects || []).length === 0 && <p className="text-sm text-gray-400">Aucun site suivi pour ce client.</p>}
@@ -224,6 +242,7 @@ export default function AgentDetail() {
                   </div>
                 ))}
               </section>
+              )}
               <section className={card + ' space-y-2'}>
                 <div className={label}>TICKETS OUVERTS</div>
                 {(data.tickets || []).length === 0 && <p className="text-sm text-gray-400">Aucun ticket ouvert.</p>}
@@ -265,12 +284,35 @@ export default function AgentDetail() {
             </label>
             {a.customer_id && (
               <>
+                <div className="text-xs text-gray-500">Services gérés par Weboost
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {WEBOOST_SERVICES.map((sv) => {
+                      const on = settings.services.includes(sv.label);
+                      return (
+                        <button
+                          key={sv.label}
+                          type="button"
+                          aria-pressed={on}
+                          title={sv.hint}
+                          onClick={() => setSettings({ ...settings, services: on ? settings.services.filter((x) => x !== sv.label) : [...settings.services, sv.label] })}
+                          className={`min-h-[32px] px-2.5 rounded-full text-xs font-semibold border ${on ? 'bg-primary-400 text-[#04121a] border-primary-400' : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300'}`}
+                        >
+                          {on ? '✓ ' : ''}{sv.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {(settings.services.length === 0 || settings.services.includes('Publicité Meta')) && (
                 <label className="block text-xs text-gray-500">Compte publicitaire Meta (act_…)
                   <input value={settings.meta} onChange={(e) => setSettings({ ...settings, meta: e.target.value })} placeholder="act_1234567890" className="mt-1 w-full min-h-[40px] rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-2 text-sm text-gray-900 dark:text-white" />
                 </label>
+                )}
+                {(settings.services.length === 0 || settings.services.includes('Publicité Google')) && (
                 <label className="block text-xs text-gray-500">Compte Google Ads (10 chiffres)
                   <input value={settings.google} onChange={(e) => setSettings({ ...settings, google: e.target.value })} placeholder="123-456-7890" className="mt-1 w-full min-h-[40px] rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-2 text-sm text-gray-900 dark:text-white" />
                 </label>
+                )}
               </>
             )}
             <button onClick={saveSettings} className="w-full min-h-[40px] rounded-xl border border-gray-200 dark:border-white/10 text-sm font-semibold flex items-center justify-center gap-2 text-gray-700 dark:text-gray-200">

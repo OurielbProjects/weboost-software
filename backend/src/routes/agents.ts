@@ -112,7 +112,7 @@ router.post('/queue/:id/decision', async (req: AuthRequest, res) => {
 // Détail d'un agent
 router.get('/:id', async (req, res) => {
   try {
-    const agent = (await pool.query(`SELECT a.*, c.name AS customer_name, c.custom_fields, c.phone AS customer_phone, c.email AS customer_email, c.website_url FROM agents a LEFT JOIN customers c ON c.id = a.customer_id WHERE a.id = $1`, [req.params.id])).rows[0];
+    const agent = (await pool.query(`SELECT a.*, c.name AS customer_name, c.custom_fields, c.services, c.phone AS customer_phone, c.email AS customer_email, c.website_url FROM agents a LEFT JOIN customers c ON c.id = a.customer_id WHERE a.id = $1`, [req.params.id])).rows[0];
     if (!agent) return res.status(404).json({ error: 'Agent introuvable' });
     const [reports, messages, queue] = await Promise.all([
       pool.query(`SELECT * FROM agent_reports WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 10`, [agent.id]),
@@ -160,13 +160,17 @@ router.post('/:id/chat', async (req, res) => {
 // Réglages d'un agent : consignes, activation, comptes publicitaires du client
 router.put('/:id', async (req, res) => {
   try {
-    const { instructions, enabled, meta_ad_account_id, google_ads_customer_id } = req.body || {};
+    const { instructions, enabled, meta_ad_account_id, google_ads_customer_id, services } = req.body || {};
     const agent = (await pool.query(`SELECT * FROM agents WHERE id = $1`, [req.params.id])).rows[0];
     if (!agent) return res.status(404).json({ error: 'Agent introuvable' });
     await pool.query(
       `UPDATE agents SET instructions = COALESCE($1, instructions), enabled = COALESCE($2, enabled), updated_at = NOW() WHERE id = $3`,
       [instructions ?? null, typeof enabled === 'boolean' ? enabled : null, agent.id]
     );
+    if (agent.customer_id && Array.isArray(services)) {
+      const clean = services.filter((x: any) => typeof x === 'string').map((x: string) => x.slice(0, 60)).slice(0, 20);
+      await pool.query(`UPDATE customers SET services = $1::jsonb, updated_at = NOW() WHERE id = $2`, [JSON.stringify(clean), agent.customer_id]);
+    }
     if (agent.customer_id && (meta_ad_account_id !== undefined || google_ads_customer_id !== undefined)) {
       const patch: any = {};
       if (meta_ad_account_id !== undefined) patch.meta_ad_account_id = String(meta_ad_account_id).trim();

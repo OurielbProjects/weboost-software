@@ -80,6 +80,12 @@ export async function clientContext(customerId: number) {
   const c = (await pool.query(`SELECT * FROM customers WHERE id = $1`, [customerId])).rows[0];
   if (!c) return null;
   const fields = cf(c);
+  // services gérés par Weboost pour ce client (vide = pas encore renseigné)
+  const services: string[] = Array.isArray(c.services) ? c.services : (() => { try { return JSON.parse(c.services || '[]'); } catch { return []; } })();
+  const known = services.length > 0;
+  const siteOn = !known || services.includes('Site web') || services.includes('SEO');
+  const metaOn = !known || services.includes('Publicité Meta');
+  const googleOn = !known || services.includes('Publicité Google');
   const [projects, tickets, invoices] = await Promise.all([
     pool.query(`SELECT domain, url, status, health_score, alerts, ssl_data, last_analyzed_at FROM projects WHERE customer_id = $1`, [customerId]),
     pool.query(`SELECT title, status, priority, created_at FROM tickets WHERE customer_id = $1 AND status IN ('open','in_progress') ORDER BY created_at DESC LIMIT 10`, [customerId]),
@@ -87,11 +93,11 @@ export async function clientContext(customerId: number) {
   ]);
 
   const ads: any = {};
-  if (fields.meta_ad_account_id && isMetaConfigured()) {
+  if (metaOn && fields.meta_ad_account_id && isMetaConfigured()) {
     ads.meta_7_jours = await getMetaMetrics(fields.meta_ad_account_id, 'last_7d');
     ads.meta_hier = await getMetaMetrics(fields.meta_ad_account_id, 'yesterday');
   }
-  if (fields.google_ads_customer_id && isGoogleAdsConfigured()) {
+  if (googleOn && fields.google_ads_customer_id && isGoogleAdsConfigured()) {
     ads.google_7_jours = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'LAST_7_DAYS');
     ads.google_hier = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'YESTERDAY');
   }
@@ -102,7 +108,8 @@ export async function clientContext(customerId: number) {
       services: c.services, debut_collaboration: c.collaboration_start_date,
       notes: fields.notes || fields.agent_notes || undefined,
     },
-    sites: projects.rows.map((p: any) => ({
+    services_geres_par_weboost: known ? services : 'non renseignés',
+    sites: !siteOn ? 'non géré par Weboost' : projects.rows.map((p: any) => ({
       domaine: p.domain, statut: p.status, score_sante: p.health_score,
       alertes: Array.isArray(p.alerts) ? p.alerts.slice(0, 5) : [],
       ssl: p.ssl_data?.daysRemaining !== undefined ? `${p.ssl_data.daysRemaining} jours restants` : undefined,
@@ -111,8 +118,8 @@ export async function clientContext(customerId: number) {
     factures_impayees_locales: invoices.rows,
     publicite: ads,
     connexions: {
-      meta: fields.meta_ad_account_id ? (isMetaConfigured() ? 'connecté' : 'compte renseigné, token Meta manquant') : 'pas de compte Meta renseigné',
-      google_ads: fields.google_ads_customer_id ? (isGoogleAdsConfigured() ? 'connecté' : 'compte renseigné, accès API manquant') : 'pas de compte Google Ads renseigné',
+      meta: !metaOn ? 'non géré par Weboost' : fields.meta_ad_account_id ? (isMetaConfigured() ? 'connecté' : 'compte renseigné, token Meta manquant') : 'pas de compte Meta renseigné',
+      google_ads: !googleOn ? 'non géré par Weboost' : fields.google_ads_customer_id ? (isGoogleAdsConfigured() ? 'connecté' : 'compte renseigné, accès API manquant') : 'pas de compte Google Ads renseigné',
     },
   };
 }
@@ -140,8 +147,8 @@ async function accountingContext() {
 
 async function latestReports(types: string[]) {
   const r = await pool.query(
-    `SELECT DISTINCT ON (a.id) a.name, a.role, a.type, r.summary, r.highlights, r.created_at
-     FROM agents a JOIN agent_reports r ON r.agent_id = a.id
+    `SELECT DISTINCT ON (a.id) a.name, a.role, a.type, c.services AS services_geres, r.summary, r.highlights, r.created_at
+     FROM agents a JOIN agent_reports r ON r.agent_id = a.id LEFT JOIN customers c ON c.id = a.customer_id
      WHERE a.enabled = true AND a.type = ANY($1)
      ORDER BY a.id, r.created_at DESC`,
     [types]
@@ -173,21 +180,31 @@ async function contextFor(agent: any) {
   };
 }
 
-function systemFor(agent: any) {
+function systemFor(agent: any, ctx?: any) {
   const role: Record<string, string> = {
-    client: `Tu es l'agent dédié au client « ${agent.name} ». Tu surveilles ses campagnes publicitaires (Meta, Google), ses sites, ses tickets et ses factures, et tu proposes les prochaines actions utiles.`,
+    client: `Tu es l'agent dédié au client « ${agent.name} ». Tu suis pour Ouriel les services que Weboost gère pour ce client (résultats, santé du site, etc. selon ce qui est géré), ses tickets et ses factures, et tu proposes les prochaines actions utiles.`,
     accounting: `Tu es Ezra, l'agent comptabilité. Tu fais le point sur qui a payé, qui n'a pas encore payé et qui est en retard, et tu prépares des relances polies (en hébreu pour les clients israéliens, en français pour les clients français).`,
     marketing: `Tu es Max, conseiller marketing d'Ouriel. À partir de l'activité des clients, tu proposes des idées concrètes pour Weboost (contenu, publicité, offres) et pour les clients (optimisations, ventes additionnelles).`,
     secretary: `Tu es Noa, la secrétaire et cheffe d'équipe. Tu fais le point général du matin : ce qui est urgent, ce qui attend sa validation, les tâches du jour. Tu commences par « Bonjour Ouriel ».`,
   };
-  return `${STYLE}\n\n${role[agent.type]}\n${agent.instructions ? `\nConsignes d'Ouriel pour toi : ${agent.instructions}\n` : ''}`;
+  let scope = '';
+  if (agent.type === 'client') {
+    const sv = ctx?.services_geres_par_weboost;
+    scope = Array.isArray(sv)
+      ? `\nServices que Weboost gère pour ce client : ${sv.join(', ')}. Tu ne parles QUE de ces services. Ne mentionne jamais un service non géré (par exemple pas de campagnes publicitaires si la publicité n'est pas dans la liste, pas de santé du site si le site n'est pas dans la liste) et ne propose pas d'action dessus.\n`
+      : `\nLes services gérés pour ce client ne sont pas encore renseignés : base-toi sur les données disponibles et ajoute une action de type "task" : « Cocher les services gérés pour ${agent.name} dans sa fiche client ».\n`;
+  }
+  if (agent.type === 'marketing') {
+    scope = `\nChaque point client indique les services que Weboost gère pour lui (services_geres). Tu peux suggérer à Ouriel des services complémentaires à proposer quand c'est pertinent.\n`;
+  }
+  return `${STYLE}\n\n${role[agent.type]}\n${scope}${agent.instructions ? `\nConsignes d'Ouriel pour toi : ${agent.instructions}\n` : ''}`;
 }
 
 // Résumé sans IA (quand ANTHROPIC_API_KEY n'est pas encore configurée)
 function fallbackReport(agent: any, ctx: any) {
   const highlights: string[] = [];
   if (agent.type === 'client' && ctx) {
-    for (const s of ctx.sites || []) highlights.push(`Site ${s.domaine} : santé ${s.score_sante}/100${s.alertes?.length ? `, ${s.alertes.length} alerte(s)` : ''}`);
+    for (const s of Array.isArray(ctx.sites) ? ctx.sites : []) highlights.push(`Site ${s.domaine} : santé ${s.score_sante}/100${s.alertes?.length ? `, ${s.alertes.length} alerte(s)` : ''}`);
     if (ctx.tickets_ouverts?.length) highlights.push(`${ctx.tickets_ouverts.length} ticket(s) ouvert(s)`);
     if (ctx.factures_impayees_locales?.length) highlights.push(`${ctx.factures_impayees_locales.length} facture(s) impayée(s)`);
     for (const k of Object.keys(ctx.publicite || {})) {
@@ -219,7 +236,7 @@ export async function runAgent(agentId: number) {
   let report: any;
   if (isClaudeConfigured()) {
     const text = await askClaude(
-      systemFor(agent) + '\n' + OUTPUT,
+      systemFor(agent, ctx) + '\n' + OUTPUT,
       [{ role: 'user', content: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 60000)}\n\nFais ton point.` }],
       1800
     );
@@ -296,7 +313,7 @@ export async function chatWithAgent(agentId: number, userMessage: string) {
     const last = await pool.query(`SELECT summary FROM agent_reports WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1`, [agentId]);
     const history = await pool.query(`SELECT role, content FROM agent_messages WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 20`, [agentId]);
     const turns: ChatTurn[] = history.rows.reverse().map((m: any) => ({ role: m.role, content: m.content }));
-    const system = `${systemFor(agent)}
+    const system = `${systemFor(agent, ctx)}
 Tu discutes maintenant avec Ouriel. Réponds directement, en quelques phrases ou une courte liste. Si tu proposes un message pour un client, donne-le prêt à copier.
 Ton dernier point : ${last.rows[0]?.summary || 'aucun pour l\'instant'}
 Données à jour (JSON) : ${JSON.stringify(ctx).slice(0, 50000)}`;
