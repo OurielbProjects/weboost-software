@@ -21,7 +21,22 @@ interface Project {
   performance_data?: any;
   ssl_data?: any;
   last_analyzed_at?: string;
+  is_active_client?: boolean | null;
 }
+
+/* État réel d'un site : panne détectée par la surveillance > score de santé */
+type SiteState = 'critical' | 'warning' | 'healthy';
+function siteState(p: Project): SiteState {
+  const score = p.health_score ?? 100;
+  const st = p.server_status || {};
+  const down = st.state === 'down' || st.status === 'inactive';
+  if (down || score < 50) return 'critical';
+  const sslBad = p.ssl_data && (p.ssl_data.hasSSL === false || p.ssl_data.valid === false);
+  if (st.state === 'degraded' || score < 80 || sslBad) return 'warning';
+  return 'healthy';
+}
+const STATE_COLOR: Record<SiteState, string> = { critical: '#ef4444', warning: '#f59e0b', healthy: '#22c55e' };
+const STATE_RANK: Record<SiteState, number> = { critical: 0, warning: 1, healthy: 2 };
 
 /* ═══════════════════════════════════════════════════════════════════
    ELECTRIC CIRCUIT CANVAS
@@ -179,8 +194,8 @@ function ElectricCanvas({ healthy, total }: { healthy: number; total: number }) 
    HERO BANNER (admin only)
 ═══════════════════════════════════════════════════════════════════ */
 function HeroBanner({ projects }: { projects: Project[] }) {
-  const healthy  = projects.filter((p) => (p.health_score ?? 100) >= 80).length;
-  const critical = projects.filter((p) => (p.health_score ?? 100) < 50).length;
+  const healthy  = projects.filter((p) => siteState(p) === 'healthy').length;
+  const critical = projects.filter((p) => siteState(p) === 'critical').length;
   const allHealthy = healthy === projects.length && projects.length > 0;
 
   const statusText = projects.length === 0
@@ -233,7 +248,7 @@ function HeroBanner({ projects }: { projects: Project[] }) {
           </div>
           <h2 className="text-2xl sm:text-3xl font-bold text-white mt-1">{statusText}</h2>
           <p className="text-gray-400 text-sm mt-1">
-            {projects.length} site{projects.length > 1 ? 's' : ''} surveillé{projects.length > 1 ? 's' : ''} • Analyse automatique toutes les heures
+            {projects.length} site{projects.length > 1 ? 's' : ''} surveillé{projects.length > 1 ? 's' : ''} • Disponibilité vérifiée toutes les 2 min · analyse complète toutes les heures
           </p>
         </div>
 
@@ -333,13 +348,13 @@ function SSLBadge({ ssl }: { ssl: any }) {
 /* ═══════════════════════════════════════════════════════════════════
    ADMIN DASHBOARD
 ═══════════════════════════════════════════════════════════════════ */
-function AdminDashboard({ projects }: { projects: Project[] }) {
+function AdminDashboard({ projects, hidden }: { projects: Project[]; hidden: number }) {
   const navigate    = useNavigate();
-  const healthy     = projects.filter((p) => (p.health_score ?? 100) >= 80).length;
-  const warning     = projects.filter((p) => { const s = p.health_score ?? 100; return s >= 50 && s < 80; }).length;
-  const critical    = projects.filter((p) => (p.health_score ?? 100) < 50).length;
+  const healthy     = projects.filter((p) => siteState(p) === 'healthy').length;
+  const warning     = projects.filter((p) => siteState(p) === 'warning').length;
+  const critical    = projects.filter((p) => siteState(p) === 'critical').length;
   const totalAlerts = projects.reduce((acc, p) => acc + (p.alerts?.length ?? 0), 0);
-  const sorted      = [...projects].sort((a, b) => (a.health_score ?? 100) - (b.health_score ?? 100));
+  const sorted      = [...projects].sort((a, b) => STATE_RANK[siteState(a)] - STATE_RANK[siteState(b)] || (a.health_score ?? 100) - (b.health_score ?? 100));
 
   const stats = [
     { label: 'Sites gérés', value: projects.length, color: '#06b6d4', icon: Globe, glow: '0 0 20px rgba(6,182,212,0.3)' },
@@ -353,7 +368,10 @@ function AdminDashboard({ projects }: { projects: Project[] }) {
       {/* Page header */}
       <div className="mb-6">
         <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Dashboard</h1>
-        <p className="text-gray-500 dark:text-gray-400 mt-1 text-sm">Vue globale de tous vos sites surveillés</p>
+        <p className="text-gray-500 dark:text-gray-400 mt-1 text-sm">
+          Vue globale des sites de vos clients actifs
+          {hidden > 0 && <> · {hidden} site{hidden > 1 ? 's' : ''} de client{hidden > 1 ? 's' : ''} inactif{hidden > 1 ? 's' : ''} masqué{hidden > 1 ? 's' : ''} (visible{hidden > 1 ? 's' : ''} dans Projects)</>}
+        </p>
       </div>
 
       {/* Electric hero banner */}
@@ -400,7 +418,7 @@ function AdminDashboard({ projects }: { projects: Project[] }) {
             const score      = project.health_score ?? 100;
             const serverUp   = project.server_status?.status === 'active';
             const brokenCount = project.broken_links?.length ?? 0;
-            const accentColor = score >= 80 ? '#22c55e' : score >= 50 ? '#f59e0b' : '#ef4444';
+            const accentColor = STATE_COLOR[siteState(project)];
 
             return (
               <div
@@ -705,5 +723,7 @@ export default function Dashboard() {
     return <ClientDashboard projects={projects} userName={user.name} />;
   }
 
-  return <AdminDashboard projects={projects} />;
+  // seuls les sites des clients actifs comptent (un client passé en inactif n'est plus suivi)
+  const active = projects.filter((p) => p.is_active_client !== false);
+  return <AdminDashboard projects={active} hidden={projects.length - active.length} />;
 }

@@ -58,7 +58,8 @@ async function sendNotifications(type: string, frequency: string) {
        LEFT JOIN customers c ON p.customer_id = c.id
        WHERE n.enabled = true 
        AND n.type = $1 
-       AND n.frequency = $2`,
+       AND n.frequency = $2
+       AND COALESCE(c.is_active_client, true) = true`,
       [type, frequency]
     );
 
@@ -190,7 +191,9 @@ async function analyzeAllActiveProjects() {
     
     // Récupérer tous les projets actifs
     const projectsResult = await pool.query(
-      `SELECT id, domain, url FROM projects WHERE status = 'active'`
+      `SELECT p.id, p.domain, p.url FROM projects p
+       LEFT JOIN customers c ON c.id = p.customer_id
+       WHERE p.status = 'active' AND COALESCE(c.is_active_client, true) = true`
     );
 
     if (projectsResult.rows.length === 0) {

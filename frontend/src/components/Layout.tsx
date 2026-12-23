@@ -252,7 +252,7 @@ export default function Layout() {
         </aside>
 
         {/* Main — offset by sidebar width on desktop */}
-        <main className="lg:ml-64 pt-14 lg:pt-0 p-4 sm:p-6 lg:p-8 min-h-screen">
+        <main className="lg:ml-64 min-h-screen px-4 pb-6 pt-[4.75rem] sm:px-6 sm:pb-8 lg:px-8 lg:pb-10 lg:pt-8">
           <Outlet />
         </main>
       </div>

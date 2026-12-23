@@ -31,6 +31,7 @@ export default function Projects() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showInactive, setShowInactive] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [formData, setFormData] = useState({
@@ -139,6 +140,13 @@ export default function Projects() {
           <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">Projects</h1>
           <p className="text-gray-600 dark:text-gray-400 mt-2">Gestion de vos sites internet</p>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+        {projects.some((p) => p.is_active_client === false) && (
+          <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+            Afficher les anciens clients ({projects.filter((p) => p.is_active_client === false).length})
+          </label>
+        )}
         {user?.role === 'admin' && (
           <button
             onClick={() => setShowModal(true)}
@@ -148,10 +156,11 @@ export default function Projects() {
             Nouveau projet
           </button>
         )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {projects.map((project) => (
+        {projects.filter((p) => showInactive || p.is_active_client !== false).map((project) => (
           <div
             key={project.id}
             className="card cursor-pointer hover:shadow-lg transition-shadow"
