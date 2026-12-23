@@ -16,6 +16,9 @@
     overflow-x: hidden;
   }
 
+  /* menus natifs (listes, calendriers) en sombre quand l'app est en sombre */
+  html.dark { color-scheme: dark; }
+
   body {
     @apply bg-gray-50 dark:bg-surface-900 text-gray-900 dark:text-gray-100;
     margin: 0;
@@ -128,6 +131,13 @@
   .input select,
   select.input {
     @apply cursor-pointer;
+  }
+
+  /* Listes déroulantes lisibles en mode sombre (sinon texte clair sur fond blanc natif) */
+  .dark select option,
+  .dark select optgroup {
+    background-color: #111827;
+    color: #e5e7eb;
   }
 
   /* Cards */

@@ -116,7 +116,7 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
 router.put('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
     const { id } = req.params;
-    const { title, description, status, priority } = req.body;
+    const { title, description, status, priority, customer_id } = req.body;
 
     // Vérifier les permissions
     const ticketCheck = await pool.query(
@@ -160,8 +160,14 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       updates.push(`status = $${paramCount++}`);
       values.push(status);
       if (status === 'resolved' || status === 'closed') {
-        updates.push(`resolved_at = CURRENT_TIMESTAMP`);
+        updates.push(`resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)`);
+      } else {
+        updates.push(`resolved_at = NULL`);
       }
+    }
+    if (customer_id && req.userRole === 'admin') {
+      updates.push(`customer_id = $${paramCount++}`);
+      values.push(Number(customer_id));
     }
     if (priority !== undefined) {
       updates.push(`priority = $${paramCount++}`);
