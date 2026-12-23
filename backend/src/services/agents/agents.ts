@@ -43,20 +43,18 @@ export async function ensureAgents() {
       [f.slug, f.name, f.role, f.type, f.color, f.position]
     );
   }
-  const customers = await pool.query(`SELECT id, name FROM customers WHERE COALESCE(is_active_client, true) = true ORDER BY name`);
-  let i = 0;
+  // un agent par client ; l'agent suit le statut du client (inactif = agent déconnecté, en « prison »)
+  const customers = await pool.query(`SELECT id, name FROM customers ORDER BY id`);
   for (const c of customers.rows) {
     await pool.query(
       `INSERT INTO agents (slug, name, role, type, customer_id, color, position) VALUES ($1,$2,'Agent client','client',$3,$4,$5)
-       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name`,
-      [`client-${c.id}`, c.name, c.id, PALETTE[i % PALETTE.length], 10 + i]
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, customer_id = EXCLUDED.customer_id`,
+      [`client-${c.id}`, c.name, c.id, PALETTE[c.id % PALETTE.length], 10 + c.id]
     );
-    i++;
   }
-  // désactive les agents des clients devenus inactifs
   await pool.query(
-    `UPDATE agents SET enabled = false WHERE type = 'client' AND customer_id IN
-       (SELECT id FROM customers WHERE is_active_client = false)`
+    `UPDATE agents a SET enabled = COALESCE(c.is_active_client, true)
+     FROM customers c WHERE a.customer_id = c.id AND a.type = 'client' AND a.enabled IS DISTINCT FROM COALESCE(c.is_active_client, true)`
   );
 }
 
@@ -86,10 +84,17 @@ export async function clientContext(customerId: number) {
   const siteOn = !known || services.includes('Site web') || services.includes('SEO');
   const metaOn = !known || services.includes('Publicité Meta');
   const googleOn = !known || services.includes('Publicité Google');
-  const [projects, tickets, invoices] = await Promise.all([
+  const [projects, tickets, invoices, monitor] = await Promise.all([
     pool.query(`SELECT domain, url, status, health_score, alerts, ssl_data, last_analyzed_at FROM projects WHERE customer_id = $1`, [customerId]),
     pool.query(`SELECT title, status, priority, created_at FROM tickets WHERE customer_id = $1 AND status IN ('open','in_progress') ORDER BY created_at DESC LIMIT 10`, [customerId]),
     pool.query(`SELECT invoice_number, amount, currency, invoice_date, due_date, status FROM invoices WHERE customer_id = $1 AND status IN ('unpaid','overdue') ORDER BY due_date`, [customerId]).catch(() => ({ rows: [] })),
+    pool.query(`
+      SELECT p.domain,
+        (SELECT ROUND(100 * AVG(CASE WHEN m.state <> 'down' THEN 1.0 ELSE 0 END), 2) FROM monitor_checks m WHERE m.project_id = p.id AND m.checked_at > NOW() - INTERVAL '7 days') AS disponibilite_7j_pct,
+        (SELECT ROUND(AVG(m.response_ms)) FROM monitor_checks m WHERE m.project_id = p.id AND m.checked_at > NOW() - INTERVAL '24 hours' AND m.state <> 'down') AS temps_reponse_moyen_ms,
+        (SELECT json_agg(json_build_object('cause', i.cause, 'debut', i.started_at, 'fin', i.resolved_at) ORDER BY i.started_at DESC)
+           FROM monitor_incidents i WHERE i.project_id = p.id AND i.started_at > NOW() - INTERVAL '14 days') AS incidents_14j
+      FROM projects p WHERE p.customer_id = $1`, [customerId]).catch(() => ({ rows: [] })),
   ]);
 
   const ads: any = {};
@@ -112,8 +117,9 @@ export async function clientContext(customerId: number) {
     sites: !siteOn ? 'non géré par Weboost' : projects.rows.map((p: any) => ({
       domaine: p.domain, statut: p.status, score_sante: p.health_score,
       alertes: Array.isArray(p.alerts) ? p.alerts.slice(0, 5) : [],
-      ssl: p.ssl_data?.daysRemaining !== undefined ? `${p.ssl_data.daysRemaining} jours restants` : undefined,
+      ssl: p.ssl_data?.daysUntilExpiry !== undefined ? `${p.ssl_data.daysUntilExpiry} jours restants` : undefined,
     })),
+    surveillance_temps_reel: !siteOn ? undefined : monitor.rows,
     tickets_ouverts: tickets.rows,
     factures_impayees_locales: invoices.rows,
     publicite: ads,
@@ -166,10 +172,15 @@ async function contextFor(agent: any) {
     };
   }
   // secrétaire
-  const [checklist, tickets, pending] = await Promise.all([
+  const [checklist, tickets, pending, incidents] = await Promise.all([
     pool.query(`SELECT title, priority, deadline FROM checklist_items WHERE completed = false ORDER BY deadline NULLS LAST LIMIT 25`),
     pool.query(`SELECT t.title, t.priority, c.name AS client FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status IN ('open','in_progress') ORDER BY t.created_at DESC LIMIT 20`),
     pool.query(`SELECT COUNT(*)::int AS n FROM agent_queue_items WHERE status = 'pending'`),
+    pool.query(`
+      SELECT c.name AS client, p.domain, i.kind, i.cause, i.started_at, i.resolved_at
+      FROM monitor_incidents i JOIN projects p ON p.id = i.project_id LEFT JOIN customers c ON c.id = p.customer_id
+      WHERE i.resolved_at IS NULL OR i.started_at > NOW() - INTERVAL '24 hours'
+      ORDER BY i.started_at DESC LIMIT 20`).catch(() => ({ rows: [] })),
   ]);
   return {
     date_du_jour: new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Jerusalem' }),
@@ -177,6 +188,7 @@ async function contextFor(agent: any) {
     checklist_a_faire: checklist.rows,
     tickets_ouverts: tickets.rows,
     actions_en_attente_de_validation: pending.rows[0].n,
+    incidents_sites_24h: incidents.rows,
   };
 }
 
@@ -234,14 +246,21 @@ export async function runAgent(agentId: number) {
   const ctx = await contextFor(agent);
 
   let report: any;
+  let aiError: any = null;
   if (isClaudeConfigured()) {
-    const text = await askClaude(
-      systemFor(agent, ctx) + '\n' + OUTPUT,
-      [{ role: 'user', content: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 60000)}\n\nFais ton point.` }],
-      1800
-    );
-    report = extractJson(text) || { summary: text.slice(0, 1200), highlights: [], actions: [] };
-    report.source = 'ai';
+    try {
+      const text = await askClaude(
+        systemFor(agent, ctx) + '\n' + OUTPUT,
+        [{ role: 'user', content: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 60000)}\n\nFais ton point.` }],
+        1800
+      );
+      report = extractJson(text) || { summary: text.slice(0, 1200), highlights: [], actions: [] };
+      report.source = 'ai';
+    } catch (e: any) {
+      // IA indisponible (crédit, réseau…) : on garde un point simple, et l'erreur remonte dans le journal
+      aiError = e;
+      report = fallbackReport(agent, ctx);
+    }
   } else {
     report = fallbackReport(agent, ctx);
   }
@@ -267,6 +286,7 @@ export async function runAgent(agentId: number) {
       [agent.id, agent.customer_id, String(a.title).slice(0, 500), a.detail || '', kind, JSON.stringify({ message: a.message || null })]
     );
   }
+  if (aiError) throw aiError;
   return report;
 }
 
@@ -319,6 +339,68 @@ Ton dernier point : ${last.rows[0]?.summary || 'aucun pour l\'instant'}
 Données à jour (JSON) : ${JSON.stringify(ctx).slice(0, 50000)}`;
     answer = await askClaude(system, turns, 1200);
   }
+  await pool.query(`INSERT INTO agent_messages (agent_id, role, content) VALUES ($1,'assistant',$2)`, [agentId, answer]);
+  return answer;
+}
+
+// ---------- Analyse d'un fichier par un agent ----------
+const TEXT_EXT = ['csv', 'tsv', 'txt', 'json', 'md', 'xml', 'html', 'htm', 'log'];
+const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+
+async function xlsxToText(buffer: Buffer): Promise<string> {
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer as any);
+  const parts: string[] = [];
+  wb.eachSheet((ws) => {
+    const rows: string[] = [];
+    ws.eachRow({ includeEmpty: false }, (row, n) => {
+      if (n > 3000) return;
+      const vals = (row.values as any[]).slice(1).map((v) => {
+        if (v == null) return '';
+        if (typeof v === 'object') return v.result ?? v.text ?? (v.richText ? v.richText.map((t: any) => t.text).join('') : v instanceof Date ? v.toISOString().slice(0, 10) : JSON.stringify(v));
+        return String(v);
+      });
+      rows.push(vals.map((x) => (/[",;\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x)).join(';'));
+    });
+    parts.push(`### Feuille « ${ws.name} » (${rows.length} lignes)\n${rows.join('\n')}`);
+  });
+  return parts.join('\n\n');
+}
+
+export async function analyzeFileWithAgent(agentId: number, file: { originalname: string; mimetype: string; buffer: Buffer }, question: string) {
+  const agent = (await pool.query(`SELECT * FROM agents WHERE id = $1`, [agentId])).rows[0];
+  if (!agent) throw new Error('Agent introuvable');
+  if (!isClaudeConfigured()) throw new Error("Ajoute ANTHROPIC_API_KEY dans backend/.env pour analyser des fichiers.");
+
+  const name = file.originalname || 'fichier';
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  let block: any;
+  if (ext === 'pdf' || file.mimetype === 'application/pdf') {
+    block = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: file.buffer.toString('base64') } };
+  } else if (IMAGE_TYPES[ext]) {
+    block = { type: 'image', source: { type: 'base64', media_type: IMAGE_TYPES[ext], data: file.buffer.toString('base64') } };
+  } else if (ext === 'xlsx') {
+    block = { type: 'text', text: `Contenu du fichier Excel « ${name} » (cellules séparées par ;) :\n\n${(await xlsxToText(file.buffer)).slice(0, 180000)}` };
+  } else if (TEXT_EXT.includes(ext)) {
+    block = { type: 'text', text: `Contenu du fichier « ${name} » :\n\n${file.buffer.toString('utf8').slice(0, 180000)}` };
+  } else {
+    throw new Error('Format non pris en charge. Envoie un PDF, une image, un Excel (.xlsx), un CSV ou un fichier texte (un Word peut être enregistré en PDF).');
+  }
+
+  const ctx = await contextFor(agent);
+  const ask = question?.trim() || 'Analyse ce fichier et dis-moi ce qu\'il faut retenir.';
+  await pool.query(`INSERT INTO agent_messages (agent_id, role, content) VALUES ($1,'user',$2)`, [agentId, `📎 ${name}\n${ask}`]);
+
+  const system = `${systemFor(agent, ctx)}
+Ouriel t'envoie un fichier à analyser. Réponds en français, de façon claire et structurée :
+1. ce que contient le fichier (en une ou deux phrases) ;
+2. les chiffres ou faits importants ;
+3. les problèmes ou anomalies repérés ;
+4. tes recommandations concrètes, par ordre de priorité.
+Utilise des titres courts et des listes. N'invente rien qui ne soit pas dans le fichier ou dans tes données.
+Tes données à jour (JSON) : ${JSON.stringify(ctx).slice(0, 20000)}`;
+  const answer = await askClaude(system, [{ role: 'user', content: [block, { type: 'text', text: ask }] }], 3000);
   await pool.query(`INSERT INTO agent_messages (agent_id, role, content) VALUES ($1,'assistant',$2)`, [agentId, answer]);
   return answer;
 }

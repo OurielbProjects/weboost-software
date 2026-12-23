@@ -17,6 +17,8 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
     minify: 'esbuild',
+    // le bureau 3D (three.js) est un morceau à part, chargé seulement sur la page Agents
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
         manualChunks: {

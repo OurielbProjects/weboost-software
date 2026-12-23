@@ -16,15 +16,11 @@ export async function analyzeSitePerformance(url: string, apiKey?: string): Prom
       return null;
     }
 
-    const response = await axios.get(PAGESPEED_API_URL, {
-      params: {
-        url: url,
-        key: keyToUse,
-        strategy: 'mobile', // ou 'desktop'
-        // L'API PageSpeed accepte plusieurs catégories séparées par des virgules
-        category: 'performance,accessibility,best-practices,seo',
-      },
-      timeout: 30000, // 30 secondes
+    // L'API attend un paramètre « category » par catégorie (une liste séparée par des virgules = erreur 400)
+    const qs = new URLSearchParams({ url: /^https?:\/\//i.test(url) ? url : `https://${url}`, key: keyToUse, strategy: 'mobile' });
+    for (const c of ['performance', 'accessibility', 'best-practices', 'seo']) qs.append('category', c);
+    const response = await axios.get(`${PAGESPEED_API_URL}?${qs.toString()}`, {
+      timeout: 60000, // les analyses Lighthouse prennent souvent 20 à 40 s
     });
 
     const data = response.data;
@@ -67,7 +63,7 @@ export async function analyzeSitePerformance(url: string, apiKey?: string): Prom
       timestamp: new Date().toISOString(),
     };
   } catch (error: any) {
-    console.error('Error analyzing site performance:', error.message);
+    console.error('Error analyzing site performance:', error.response?.data?.error?.message || error.message);
     return null;
   }
 }
@@ -457,7 +453,9 @@ export async function updateProjectData(projectId: number) {
     console.log(`🔍 Analyse du projet ${project.domain} (${url})...`);
 
     // Analyser les performances, liens cassés, statut serveur et SSL en parallèle
-    const [performanceData, brokenLinks, serverStatus, sslData] = await Promise.all([
+    // PageSpeed peut échouer ponctuellement : on garde alors la dernière mesure connue
+    const previousPerf = project.performance_data && project.performance_data.score !== undefined ? project.performance_data : null;
+    const [freshPerformance, brokenLinks, serverStatus, sslData] = await Promise.all([
       analyzeSitePerformance(url, pagespeedKey),
       checkBrokenLinks(url),
       checkServerStatus(url),
@@ -465,6 +463,7 @@ export async function updateProjectData(projectId: number) {
     ]);
 
     // Calculer le score de santé
+    const performanceData = freshPerformance || previousPerf;
     let healthScore = performanceData ? performanceData.score : 100;
 
     if (brokenLinks.length > 0) {

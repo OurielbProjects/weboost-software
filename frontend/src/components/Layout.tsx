@@ -15,8 +15,9 @@ import {
   Menu,
   X,
   Zap,
-  Lock, Bot
+  Lock, Bot, Activity, BarChart3
 } from 'lucide-react';
+import axios from '../utils/api';
 import { useState, useEffect, useRef } from 'react';
 
 export default function Layout() {
@@ -66,9 +67,22 @@ export default function Layout() {
 
   const handleLogout = () => { logout(); navigate('/login'); };
 
+  // Pastille rouge sur « Surveillance » dès qu'un site client est en panne (vérifié chaque minute)
+  const [monitor, setMonitor] = useState<{ down: number; degraded: number }>({ down: 0, degraded: 0 });
+  useEffect(() => {
+    if (user?.role !== 'admin') return;
+    let alive = true;
+    const tick = () => axios.get('/api/monitor/summary').then((r) => { if (alive) setMonitor(r.data); }).catch(() => {});
+    tick();
+    const t = window.setInterval(tick, 60000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [user]);
+
   const adminItems = [
     { icon: LayoutDashboard, label: 'Dashboard',   path: '/' },
     { icon: Bot,             label: 'Agents',       path: '/agents' },
+    { icon: Activity,        label: 'Surveillance', path: '/monitoring' },
+    { icon: BarChart3,       label: 'Statistiques', path: '/stats' },
     { icon: FolderKanban,    label: 'Projects',     path: '/projects' },
     { icon: Users,           label: 'Customers',    path: '/customers' },
     { icon: CheckSquare,     label: 'CheckList',    path: '/checklist' },
@@ -141,6 +155,11 @@ export default function Layout() {
             >
               <Icon size={18} className={isActive ? 'text-primary-400' : ''} />
               <span>{item.label}</span>
+              {item.path === '/monitoring' && (monitor.down > 0 || monitor.degraded > 0) && (
+                <span className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center text-white ${monitor.down ? 'bg-red-500 animate-pulse' : 'bg-amber-500'}`} title={monitor.down ? 'Site(s) en panne' : 'Site(s) dégradé(s)'}>
+                  {monitor.down || monitor.degraded}
+                </span>
+              )}
             </button>
           );
         })}

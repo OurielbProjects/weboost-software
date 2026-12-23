@@ -55,15 +55,17 @@ export const useAuthStore = create<AuthState>((set, get) => {
       const response = await api.post('/api/auth/login', { email, password });
       set({ user: response.data.user, token: response.data.token });
       saveAuth(response.data.user, response.data.token);
+      if (response.data.refreshToken) localStorage.setItem('auth-refresh', response.data.refreshToken);
       api.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
     },
     logout: () => {
       set({ user: null, token: null });
       saveAuth(null, null);
+      localStorage.removeItem('auth-refresh');
       delete api.defaults.headers.common['Authorization'];
     },
     checkAuth: async () => {
-      const { token } = get();
+      const token = loadAuth().token || get().token;
       if (token) {
         try {
           api.defaults.headers.common['Authorization'] = `Bearer ${token}`;

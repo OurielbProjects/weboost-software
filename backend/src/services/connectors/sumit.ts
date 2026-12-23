@@ -45,10 +45,11 @@ function isInvoiceType(type: any): boolean {
   return allowed.includes(String(type));
 }
 
-let cache: { at: number; docs: SumitDocument[] } | null = null;
+const caches = new Map<number, { at: number; docs: SumitDocument[] }>();
 
 export async function listSumitDocuments(daysBack = 120, force = false): Promise<SumitDocument[]> {
   if (!isSumitConfigured()) return [];
+  const cache = caches.get(daysBack);
   if (!force && cache && Date.now() - cache.at < 10 * 60 * 1000) return cache.docs;
 
   const dateFrom = new Date(Date.now() - daysBack * 24 * 3600 * 1000).toISOString();
@@ -103,7 +104,7 @@ export async function listSumitDocuments(daysBack = 120, force = false): Promise
   }
 
   docs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  cache = { at: Date.now(), docs };
+  caches.set(daysBack, { at: Date.now(), docs });
   return docs;
 }
 

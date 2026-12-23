@@ -14,7 +14,10 @@ export const authenticate = (req: AuthRequest, res: Response, next: NextFunction
       return res.status(401).json({ error: 'Token manquant' });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret') as { userId: number; role: string };
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret') as { userId: number; role: string; type?: string };
+    if (decoded.type === 'refresh') {
+      return res.status(401).json({ error: 'Token invalide' });
+    }
     req.userId = decoded.userId;
     req.userRole = decoded.role;
     next();

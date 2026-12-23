@@ -29,12 +29,17 @@ import { migrateActiveClient } from './database/migrate-active-client';
 import { migrateCredentials } from './database/migrate-credentials';
 import credentialRoutes from './routes/credentials';
 import agentRoutes from './routes/agents';
+import monitorRoutes from './routes/monitor';
+import statsRoutes from './routes/stats';
+import { migrateMonitoring } from './database/migrate-monitoring';
 import { migrateAgents } from './database/migrate-agents';
 import { securityHeaders, apiLimiter, validateInput } from './middleware/security';
 
 dotenv.config();
 
 const app = express();
+// Derrière Nginx : la vraie adresse IP du visiteur est dans X-Forwarded-For
+app.set('trust proxy', 'loopback');
 const PORT = process.env.PORT || 5000;
 
 // Vérifier que JWT_SECRET est configuré et sécurisé
@@ -77,6 +82,8 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/credentials', credentialRoutes);
 app.use('/api/agents', agentRoutes);
+app.use('/api/monitor', monitorRoutes);
+app.use('/api/stats', statsRoutes);
 
 // Health check
 app.get('/api/health', async (req, res) => {
@@ -100,6 +107,7 @@ initializeDatabase()
   .then(() => migrateActiveClient())
   .then(() => migrateCredentials())
   .then(() => migrateAgents())
+  .then(() => migrateMonitoring())
   .then(() => {
     console.log('✅ Database initialized');
     app.listen(PORT, () => {
@@ -111,6 +119,9 @@ initializeDatabase()
 
     // Point du matin des agents (06:00 heure d'Israël par défaut)
     import('./services/agents/agents').then((m) => m.scheduleAgents());
+
+    // Surveillance des sites en temps réel + alertes Telegram
+    import('./services/monitor').then((m) => m.startMonitoring());
   })
   .catch((error) => {
     console.error('❌ Database initialization failed:', error);

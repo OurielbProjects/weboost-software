@@ -1,12 +1,14 @@
 import express from 'express';
+import multer from 'multer';
 import { pool } from '../database/connection';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 import {
-  ensureAgents, connectorsStatus, runMorningBriefing, runAgent, isRunning, chatWithAgent,
+  ensureAgents, connectorsStatus, runMorningBriefing, runAgent, isRunning, chatWithAgent, analyzeFileWithAgent,
 } from '../services/agents/agents';
 import { isSumitConfigured, listSumitDocuments, summarizeDocuments } from '../services/connectors/sumit';
 
 const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 router.use(authenticate, requireAdmin);
 
 // Bureau : tous les agents, leur dernier point, la file de validation
@@ -16,9 +18,11 @@ router.get('/', async (req, res) => {
     const agents = await pool.query(`
       SELECT a.*, c.name AS customer_name,
         (SELECT row_to_json(r) FROM (SELECT summary, highlights, created_at, source FROM agent_reports WHERE agent_id = a.id ORDER BY created_at DESC LIMIT 1) r) AS last_report,
-        (SELECT COUNT(*)::int FROM agent_queue_items q WHERE q.agent_id = a.id AND q.status = 'pending') AS pending_count
+        (SELECT COUNT(*)::int FROM agent_queue_items q WHERE q.agent_id = a.id AND q.status = 'pending') AS pending_count,
+        (SELECT COUNT(*)::int FROM monitor_incidents i JOIN projects p ON p.id = i.project_id
+           WHERE p.customer_id = a.customer_id AND i.resolved_at IS NULL AND i.kind = 'down') AS sites_down
       FROM agents a LEFT JOIN customers c ON c.id = a.customer_id
-      WHERE a.enabled = true
+      WHERE a.enabled = true OR a.type = 'client'
       ORDER BY CASE a.type WHEN 'secretary' THEN 0 WHEN 'client' THEN 1 WHEN 'accounting' THEN 2 ELSE 3 END, a.position, a.name`);
     const queue = await pool.query(`
       SELECT q.*, a.name AS agent_name, a.color AS agent_color, a.type AS agent_type
@@ -141,6 +145,18 @@ router.post('/:id/run', async (req, res) => {
     res.json({ report });
   } catch (error: any) {
     res.status(502).json({ error: error.response?.data?.error?.message || error.message });
+  }
+});
+
+// Donner un fichier à analyser à un agent
+router.post('/:id/analyze', upload.single('file'), async (req: any, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
+    const answer = await analyzeFileWithAgent(Number(req.params.id), req.file, String(req.body?.question || '').slice(0, 2000));
+    res.json({ answer });
+  } catch (error: any) {
+    console.error('Agent analyze error:', error);
+    res.status(400).json({ error: error.response?.data?.error?.message || error.message });
   }
 });
 

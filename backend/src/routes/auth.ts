@@ -88,6 +88,24 @@ router.post('/login', loginLimiter, async (req, res) => {
   }
 });
 
+// Renouveler le jeton d'accès (valable 1 h) avec le jeton de rafraîchissement (7 jours)
+router.post('/refresh', async (req, res) => {
+  try {
+    const { refreshToken } = req.body || {};
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!refreshToken || !jwtSecret) return res.status(401).json({ error: 'Session expirée' });
+    const decoded = jwt.verify(refreshToken, jwtSecret) as { userId: number; type?: string };
+    if (decoded.type !== 'refresh') return res.status(401).json({ error: 'Session expirée' });
+    const r = await pool.query('SELECT id, email, name, role FROM users WHERE id = $1', [decoded.userId]);
+    const user = r.rows[0];
+    if (!user) return res.status(401).json({ error: 'Session expirée' });
+    const token = jwt.sign({ userId: user.id, role: user.role, type: 'access' }, jwtSecret, { expiresIn: '1h' } as jwt.SignOptions);
+    res.json({ token, user });
+  } catch {
+    res.status(401).json({ error: 'Session expirée' });
+  }
+});
+
 // Register (admin only) avec validation de mot de passe
 router.post('/register', authenticate, requireAdmin, async (req: AuthRequest, res) => {
   try {

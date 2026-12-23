@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import axios from '../utils/api';
-import { ArrowLeft, Loader2, RefreshCw, Send, Save } from 'lucide-react';
+import { ArrowLeft, Loader2, RefreshCw, Send, Save, Paperclip, Volume2, Square, FileDown, X } from 'lucide-react';
 import Robot from '../components/agents/Robot';
 import QueueItem from '../components/agents/QueueItem';
-import { WEBOOST_SERVICES } from '../utils/services';
+import ServicePicker from '../components/ServicePicker';
+import { profileFor, speakSequence, stopSpeaking, voiceAvailable } from '../utils/voice';
+import { printReport } from '../utils/printReport';
 
 type Tab = 'all' | 'paid' | 'unpaid' | 'overdue';
 
@@ -132,6 +134,10 @@ export default function AgentDetail() {
   const [settings, setSettings] = useState({ instructions: '', meta: '', google: '', services: [] as string[] });
   const [saved, setSaved] = useState(false);
   const chatEnd = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => () => stopSpeaking(), []);
 
   const load = async () => {
     try {
@@ -169,13 +175,42 @@ export default function AgentDetail() {
 
   const send = async () => {
     const text = msg.trim();
-    if (!text) return;
+    if (!text && !file) return;
     setSending(true);
-    setData((d: any) => ({ ...d, messages: [...d.messages, { id: `tmp`, role: 'user', content: text }] }));
+    setData((d: any) => ({ ...d, messages: [...d.messages, { id: `tmp`, role: 'user', content: file ? `📎 ${file.name}\n${text}` : text }] }));
     setMsg('');
-    try { await axios.post(`/api/agents/${id}/chat`, { message: text }); await load(); }
-    catch (e: any) { alert(e.response?.data?.error || 'Erreur'); }
-    finally { setSending(false); }
+    try {
+      if (file) {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('question', text);
+        setFile(null);
+        await axios.post(`/api/agents/${id}/analyze`, fd, { timeout: 180000 });
+      } else {
+        await axios.post(`/api/agents/${id}/chat`, { message: text });
+      }
+      await load();
+    } catch (e: any) {
+      alert(e.response?.data?.error || 'Erreur');
+      await load();
+    } finally { setSending(false); }
+  };
+
+  const listen = () => {
+    if (speaking) { stopSpeaking(); setSpeaking(false); return; }
+    const text = [last?.summary, ...(last?.highlights || [])].filter(Boolean).join('. ');
+    if (!text) return;
+    speakSequence([{ id: a.id, text, profile: profileFor(a.type, a.id) }], (sid) => setSpeaking(!!sid));
+  };
+
+  const exportPdf = () => {
+    const msgs = (data.messages || []).slice(-12);
+    printReport(`${a.name} — ${a.role}`, [
+      { title: 'Son point', subtitle: last ? new Date(last.created_at).toLocaleString('fr-FR') : '', color: a.color, summary: last?.summary || 'Pas encore de point.', highlights: last?.highlights || [] },
+      ...(pending.length ? [{ title: 'À valider', color: '#f59e0b', highlights: pending.map((q: any) => `${q.title}${q.detail ? ` — ${q.detail}` : ''}`) }] : []),
+      ...(a.type === 'client' && (data.tickets || []).length ? [{ title: 'Tickets ouverts', color: '#6366f1', highlights: data.tickets.map((t: any) => t.title) }] : []),
+      ...(msgs.length ? [{ title: 'Dernières conversations', color: '#64748b', highlights: msgs.map((m: any) => `${m.role === 'user' ? 'Toi' : a.name} : ${m.content}`) }] : []),
+    ]);
   };
 
   const saveSettings = async () => {
@@ -193,17 +228,30 @@ export default function AgentDetail() {
       <Link to="/agents" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-primary-500"><ArrowLeft size={15} /> Le bureau</Link>
 
       <header className="flex flex-wrap items-center gap-4">
-        <Robot color={a.color} size={64} />
+        <Robot color={a.color} size={64} off={!a.enabled} />
         <div className="flex-1 min-w-[200px]">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{a.name}</h1>
           {known && <div className="flex flex-wrap gap-1 mb-1">{svc.map((x) => <span key={x} className="text-[11px] font-semibold rounded-full px-2 py-0.5 bg-primary-400/15 text-primary-600 dark:text-primary-300">{x}</span>)}</div>}
           <p className="text-sm text-gray-500">{a.role}{a.website_url ? ` · ${a.website_url}` : ''}{last ? ` · dernier point ${new Date(last.created_at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</p>
         </div>
+        {voiceAvailable() && last?.summary && (
+          <button onClick={listen} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200">
+            {speaking ? <><Square size={15} /> Stop</> : <><Volume2 size={16} /> Écouter</>}
+          </button>
+        )}
+        <button onClick={exportPdf} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200">
+          <FileDown size={16} /> PDF
+        </button>
         <button onClick={rerun} disabled={running} className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60" style={{ background: 'linear-gradient(135deg,#06b6d4,#6366f1)' }}>
           {running ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />} {running ? 'Il travaille…' : 'Refaire son point'}
         </button>
       </header>
 
+      {!a.enabled && (
+        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 text-sm p-3">
+          Agent déconnecté : ce client est inactif. Il ne fait plus de point et ses sites ne sont plus surveillés. Tu peux le réactiver depuis le bureau ou la fiche client.
+        </div>
+      )}
       <div className="flex flex-wrap gap-5 items-start">
         <div className="flex-[999_1_600px] min-w-0 space-y-5">
           <section className={card} style={{ borderColor: `${a.color}55` }}>
@@ -260,11 +308,19 @@ export default function AgentDetail() {
               {data.messages.map((m: any) => (
                 <div key={m.id} className={`text-sm rounded-2xl px-3 py-2 whitespace-pre-line max-w-[85%] ${m.role === 'user' ? 'ml-auto bg-primary-400/20 text-gray-900 dark:text-white' : 'bg-gray-100 dark:bg-surface-700 text-gray-800 dark:text-gray-100'}`} dir="auto">{m.content}</div>
               ))}
-              {sending && <div className="text-xs text-gray-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> {a.name} réfléchit…</div>}
+              {sending && <div className="text-xs text-gray-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> {a.name} {file ? 'analyse le fichier' : 'réfléchit'}…</div>}
               <div ref={chatEnd} />
             </div>
+            {file && (
+              <div className="flex items-center gap-2 text-xs rounded-xl bg-primary-400/10 text-primary-700 dark:text-primary-300 px-3 py-2">
+                <Paperclip size={13} /> <span className="truncate">{file.name}</span> <span className="text-gray-400">({Math.ceil(file.size / 1024)} Ko)</span>
+                <button aria-label="Retirer le fichier" onClick={() => setFile(null)} className="ml-auto"><X size={14} /></button>
+              </div>
+            )}
             <div className="flex gap-2">
-              <input value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} placeholder={`Écrire à ${a.name}…`} className="flex-1 min-h-[42px] rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-3 text-sm text-gray-900 dark:text-white" />
+              <input ref={fileInput} type="file" className="hidden" accept=".pdf,.xlsx,.csv,.tsv,.txt,.json,.md,.html,.xml,.png,.jpg,.jpeg,.webp,.gif" onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = ''; }} />
+              <button aria-label="Joindre un fichier à analyser" title="Joindre un fichier à analyser (PDF, Excel, CSV, image…)" onClick={() => fileInput.current?.click()} className="w-11 h-11 rounded-xl border border-gray-200 dark:border-white/10 flex items-center justify-center text-gray-600 dark:text-gray-300"><Paperclip size={16} /></button>
+              <input value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} placeholder={file ? 'Que veux-tu savoir sur ce fichier ?' : `Écrire à ${a.name}…`} className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-3 text-sm text-gray-900 dark:text-white" />
               <button aria-label="Envoyer" onClick={send} disabled={sending} className="w-11 h-11 rounded-xl bg-primary-400 text-[#04121a] flex items-center justify-center"><Send size={16} /></button>
             </div>
           </section>
@@ -285,23 +341,7 @@ export default function AgentDetail() {
             {a.customer_id && (
               <>
                 <div className="text-xs text-gray-500">Services gérés par Weboost
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {WEBOOST_SERVICES.map((sv) => {
-                      const on = settings.services.includes(sv.label);
-                      return (
-                        <button
-                          key={sv.label}
-                          type="button"
-                          aria-pressed={on}
-                          title={sv.hint}
-                          onClick={() => setSettings({ ...settings, services: on ? settings.services.filter((x) => x !== sv.label) : [...settings.services, sv.label] })}
-                          className={`min-h-[32px] px-2.5 rounded-full text-xs font-semibold border ${on ? 'bg-primary-400 text-[#04121a] border-primary-400' : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300'}`}
-                        >
-                          {on ? '✓ ' : ''}{sv.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <div className="mt-1"><ServicePicker compact value={settings.services} onChange={(v) => setSettings({ ...settings, services: v })} /></div>
                 </div>
                 {(settings.services.length === 0 || settings.services.includes('Publicité Meta')) && (
                 <label className="block text-xs text-gray-500">Compte publicitaire Meta (act_…)

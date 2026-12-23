@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
 import { Plus, Mail, Phone, Globe, Calendar, FileText, Trash2, Edit2, UserCheck, UserX } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
-import { WEBOOST_SERVICES } from '../utils/services';
+import ServicePicker from '../components/ServicePicker';
 
 interface ApiKey {
   type: 'pagespeed' | 'analytics' | 'google-ads';
@@ -355,28 +355,7 @@ export default function Customers() {
               <div>
                 <label className="block text-sm font-medium mb-1">Services gérés par Weboost</label>
                 <p className="text-xs text-gray-500 mb-2">L'agent de ce client ne te parlera que des services cochés.</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {WEBOOST_SERVICES.map((sv) => {
-                    const on = formData.services.includes(sv.label);
-                    return (
-                      <label key={sv.label} className={`flex items-start gap-2 rounded-xl border px-3 py-2 cursor-pointer text-sm ${on ? 'border-primary-400 bg-primary-400/10' : 'border-gray-200 dark:border-white/10'}`}>
-                        <input
-                          type="checkbox"
-                          className="mt-1"
-                          checked={on}
-                          onChange={() => setFormData({
-                            ...formData,
-                            services: on ? formData.services.filter((x) => x !== sv.label) : [...formData.services, sv.label],
-                          })}
-                        />
-                        <span>
-                          <span className="font-semibold">{sv.label}</span>
-                          <span className="block text-xs text-gray-500">{sv.hint}</span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
+                <ServicePicker value={formData.services} onChange={(v) => setFormData({ ...formData, services: v })} />
               </div>
 
               {/* Clés API */}

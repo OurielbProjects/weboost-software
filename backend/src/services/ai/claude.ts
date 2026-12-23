@@ -5,7 +5,8 @@ import axios from 'axios';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';
-  content: string;
+  // texte, ou blocs (texte + document PDF / image) pour l'analyse de fichiers
+  content: string | any[];
 }
 
 export function isClaudeConfigured(): boolean {

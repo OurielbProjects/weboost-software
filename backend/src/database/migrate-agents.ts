@@ -72,6 +72,21 @@ export async function migrateAgents() {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_agent_queue_status ON agent_queue_items(status, created_at DESC)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_agent_messages_agent ON agent_messages(agent_id, created_at)`);
 
+    // Horodatages avec fuseau horaire : l'heure affichée est juste quel que soit le fuseau du serveur
+    const cols: [string, string][] = [
+      ['agents', 'created_at'], ['agents', 'updated_at'], ['agent_reports', 'created_at'],
+      ['agent_queue_items', 'created_at'], ['agent_queue_items', 'decided_at'], ['agent_messages', 'created_at'],
+      ['agent_runs', 'started_at'], ['agent_runs', 'finished_at'],
+    ];
+    for (const [table, col] of cols) {
+      const t = await pool.query(
+        `SELECT data_type FROM information_schema.columns WHERE table_name = $1 AND column_name = $2`, [table, col]
+      );
+      if (t.rows[0]?.data_type === 'timestamp without time zone') {
+        await pool.query(`ALTER TABLE ${table} ALTER COLUMN ${col} TYPE TIMESTAMPTZ USING ${col} AT TIME ZONE current_setting('TimeZone')`);
+      }
+    }
+
     console.log('✅ Migration agents: tables prêtes');
   } catch (error) {
     console.error('Error during agents migration:', error);

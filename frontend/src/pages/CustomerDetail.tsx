@@ -231,7 +231,7 @@ export default function CustomerDetail() {
       
       // Créer une URL d'objet pour la visualisation
       const blob = new Blob([response.data], { 
-        type: response.headers['content-type'] || 'application/pdf' 
+        type: String(response.headers['content-type'] || 'application/pdf') 
       });
       const blobUrl = window.URL.createObjectURL(blob);
       

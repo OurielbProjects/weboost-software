@@ -49,7 +49,7 @@ export const loginLimiter = createRateLimiter(
 // Rate limiting général pour l'API
 export const apiLimiter = createRateLimiter(
   15 * 60 * 1000, // 15 minutes
-  100, // 100 requêtes max
+  1500, // par adresse IP et par route (les écrans temps réel interrogent le serveur régulièrement)
   'Trop de requêtes depuis cette IP. Veuillez réessayer plus tard.'
 );
 
@@ -101,13 +101,14 @@ export const securityHeaders = (req: Request, res: Response, next: NextFunction)
 
 // Middleware pour valider les entrées
 export const validateInput = (req: Request, res: Response, next: NextFunction) => {
-  // Protection contre les injections SQL basiques
-  const sqlInjectionPattern = /(\%27)|(\')|(\-\-)|(\%23)|(#)/i;
-  const xssPattern = /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi;
-  
+  // Toutes les requêtes SQL sont paramétrées ($1, $2…) : les apostrophes, « # » et « -- » sont
+  // donc sans danger et doivent passer (textes en français : « l'agent », « aujourd'hui »…).
+  // On bloque seulement les balises <script> injectées.
+  const xssPattern = /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/i;
+
   const checkValue = (value: any): boolean => {
     if (typeof value === 'string') {
-      return !sqlInjectionPattern.test(value) && !xssPattern.test(value);
+      return !xssPattern.test(value);
     }
     if (typeof value === 'object' && value !== null) {
       return Object.values(value).every(checkValue);
