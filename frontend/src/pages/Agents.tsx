@@ -221,7 +221,7 @@ export default function Agents() {
           </div>
         </div>
 
-        <div className="relative rounded-2xl overflow-hidden bg-[#060b16]" style={{ height: use3D ? 'clamp(360px, 62vh, 640px)' : undefined }}>
+        <div className="relative rounded-2xl overflow-hidden bg-[#060b16]" style={{ height: use3D ? 'clamp(380px, 70vh, 760px)' : undefined }}>
           {use3D ? (
             <>
               <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center text-sm text-slate-400 gap-2"><Loader2 size={16} className="animate-spin" /> Ouverture du bureau…</div>}>
