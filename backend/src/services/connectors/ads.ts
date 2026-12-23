@@ -13,7 +13,10 @@ export interface AdsMetrics {
   clicks: number;
   leads: number;
   costPerLead: number | null;
-  campaigns?: { name: string; spend: number; leads: number }[];
+  purchases?: number;
+  purchaseValue?: number;
+  roas?: number | null;
+  campaigns?: { name: string; spend: number; leads: number; purchases?: number }[];
   error?: string;
 }
 
@@ -30,19 +33,29 @@ function countLeads(actions: any[] = []): number {
   return best;
 }
 
+// Achats (boutiques en ligne) : même logique, on garde la valeur la plus fiable
+const PURCHASE_ACTIONS = ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase', 'onsite_web_purchase'];
+function countPurchases(actions: any[] = []): number {
+  let best = 0;
+  for (const a of actions) if (PURCHASE_ACTIONS.includes(a.action_type)) best = Math.max(best, Number(a.value || 0));
+  return best;
+}
+
 export async function getMetaMetrics(adAccountId: string, datePreset: 'yesterday' | 'last_7d' = 'last_7d'): Promise<AdsMetrics> {
   const version = process.env.META_API_VERSION || 'v23.0';
-  const id = String(adAccountId).replace(/^act_/, '').trim();
+  const id = String(adAccountId).trim().replace(/^(a*act_)+/i, '').replace(/[^\d]/g, '');
   const base = `https://graph.facebook.com/${version}/act_${id}`;
   const token = process.env.META_ACCESS_TOKEN;
   try {
     const [acc, camp] = await Promise.all([
-      axios.get(`${base}/insights`, { params: { fields: 'spend,impressions,clicks,actions,account_currency', date_preset: datePreset, access_token: token }, timeout: 20000 }),
-      axios.get(`${base}/insights`, { params: { fields: 'campaign_name,spend,actions', level: 'campaign', date_preset: datePreset, limit: 25, access_token: token }, timeout: 20000 }),
+      axios.get(`${base}/insights`, { params: { fields: 'spend,impressions,clicks,actions,action_values,account_currency', date_preset: datePreset, access_token: token }, timeout: 20000 }),
+      axios.get(`${base}/insights`, { params: { fields: 'campaign_name,spend,actions,action_values', level: 'campaign', date_preset: datePreset, limit: 25, access_token: token }, timeout: 20000 }),
     ]);
     const row = acc.data?.data?.[0] || {};
     const spend = Number(row.spend || 0);
     const leads = countLeads(row.actions);
+    const purchases = countPurchases(row.actions);
+    const purchaseValue = Math.round(countPurchases(row.action_values) * 100) / 100;
     return {
       platform: 'meta',
       period: datePreset,
@@ -52,7 +65,10 @@ export async function getMetaMetrics(adAccountId: string, datePreset: 'yesterday
       clicks: Number(row.clicks || 0),
       leads,
       costPerLead: leads ? Math.round((spend / leads) * 100) / 100 : null,
-      campaigns: (camp.data?.data || []).map((c: any) => ({ name: c.campaign_name, spend: Number(c.spend || 0), leads: countLeads(c.actions) })),
+      purchases,
+      purchaseValue,
+      roas: purchaseValue && spend ? Math.round((purchaseValue / spend) * 100) / 100 : null,
+      campaigns: (camp.data?.data || []).map((c: any) => ({ name: c.campaign_name, spend: Number(c.spend || 0), leads: countLeads(c.actions), purchases: countPurchases(c.actions) })),
     };
   } catch (e: any) {
     return { platform: 'meta', period: datePreset, spend: 0, impressions: 0, clicks: 0, leads: 0, costPerLead: null, error: e.response?.data?.error?.message || e.message };

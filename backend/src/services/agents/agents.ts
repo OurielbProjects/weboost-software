@@ -32,7 +32,7 @@ const OUTPUT = `Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour
     { "title": "action courte à valider (max 90 caractères)", "detail": "pourquoi, en une phrase", "kind": "task | message | info", "message": "si kind=message : le texte prêt à envoyer au client, dans sa langue" }
   ]
 }
-Maximum 4 actions, seulement si elles sont utiles. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.`;
+Maximum 4 actions, seulement si elles sont utiles. Reste bref : constats et actions en une ligne chacun. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.`;
 
 // ---------- Création / synchronisation des agents ----------
 export async function ensureAgents() {
@@ -252,7 +252,7 @@ export async function runAgent(agentId: number) {
       const text = await askClaude(
         systemFor(agent, ctx) + '\n' + OUTPUT,
         [{ role: 'user', content: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 60000)}\n\nFais ton point.` }],
-        1800
+        3500
       );
       report = extractJson(text) || { summary: text.slice(0, 1200), highlights: [], actions: [] };
       report.source = 'ai';

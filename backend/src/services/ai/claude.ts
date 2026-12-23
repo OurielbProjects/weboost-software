@@ -41,12 +41,22 @@ export async function askClaude(system: string, messages: ChatTurn[], maxTokens 
 
 // Extrait le premier objet JSON d'une réponse (Claude peut entourer le JSON de texte ou de ```json)
 export function extractJson<T = any>(text: string): T | null {
-  const cleaned = text.replace(/```json|```/g, '');
+  const cleaned = text.replace(/```(json)?/gi, '');
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
+  if (start !== -1 && end > start) {
+    try {
+      return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    } catch { /* réponse coupée : on récupère ce qui est lisible ci-dessous */ }
+  }
+  // Réponse tronquée (trop longue) : on sauve le résumé et les constats complets
+  const str = (m: RegExpMatchArray | null) => (m ? JSON.parse(`"${m[1]}"`) : null);
   try {
-    return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    const summary = str(cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/));
+    if (!summary) return null;
+    const hl = cleaned.match(/"highlights"\s*:\s*\[([\s\S]*?)(\]|$)/);
+    const highlights = hl ? Array.from(hl[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)).map((m) => JSON.parse(`"${m[1]}"`)) : [];
+    return { summary, highlights, actions: [] } as any;
   } catch {
     return null;
   }

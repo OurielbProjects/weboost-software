@@ -116,6 +116,7 @@ function AdsBlock({ metrics }: { metrics: any }) {
               <div><b>{m.leads ?? 0}</b> leads · <b>{m.clicks ?? 0}</b> clics</div>
               <div>Dépense : <b>{money(m.spend, m.currency || 'ILS')}</b></div>
               {m.costPerLead ? <div>Coût par lead : <b>{money(m.costPerLead, m.currency || 'ILS')}</b></div> : null}
+              {m.purchases ? <div><b>{m.purchases}</b> achat{m.purchases > 1 ? 's' : ''}{m.purchaseValue ? <> · {money(m.purchaseValue, m.currency || 'ILS')}</> : null}{m.roas ? <> · ROAS <b>{m.roas}</b></> : null}</div> : null}
             </div>
           )}
         </div>
