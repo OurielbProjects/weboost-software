@@ -82,6 +82,7 @@ export default function Layout() {
     { icon: LayoutDashboard, label: 'Dashboard',   path: '/' },
     { icon: Bot,             label: 'Agents',       path: '/agents' },
     { icon: Activity,        label: 'Surveillance', path: '/monitoring' },
+    { icon: Sun,             label: 'Check du matin', path: '/check-du-matin' },
     { icon: BarChart3,       label: 'Statistiques', path: '/stats' },
     { icon: FolderKanban,    label: 'Projects',     path: '/projects' },
     { icon: Users,           label: 'Customers',    path: '/customers' },

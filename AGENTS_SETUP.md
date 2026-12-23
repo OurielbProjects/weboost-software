@@ -85,3 +85,17 @@ pm2 restart all --update-env
 
 Si un client a un pare-feu (Cloudflare, Wordfence…) qui bloque les robots, le site peut apparaître « dégradé (403) » :
 autorise l'adresse IP du serveur Weboost dans le pare-feu du client.
+
+## Check du matin (09:00, heure d'Israël)
+
+Chaque matin, chaque site des clients actifs est analysé : notes PageSpeed mobile et ordinateur, signaux web essentiels,
+captures de la page d'accueil, SSL, nom de domaine, disponibilité 24 h, liens cassés, et une liste de conseils (en français).
+Résumé envoyé sur Telegram, détail dans le menu « Check du matin ».
+
+- `PAGESPEED_API_KEY` : **à mettre dans backend/.env** (gratuit, 25 000 analyses/jour). Sans clé, Google refuse vite les analyses.
+  Google Cloud Console → API « PageSpeed Insights API » → Activer → Identifiants → Créer une clé API.
+- `DAILY_VISUAL_AI=0` : désactive le coup d'œil de l'IA sur les captures (par défaut actif si ANTHROPIC_API_KEY est là ; ~1 000 jetons par site et par jour).
+- `DAILY_CHECK_CRON` (défaut `0 9 * * *`) pour changer l'heure.
+
+L'analyse horaire (liens, SSL, serveur) ne rappelle plus PageSpeed qu'une fois par 20 h : la note se met à jour toute seule,
+sans épuiser le quota. Le bouton « Analyser » d'un projet force toujours une mesure complète.

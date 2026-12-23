@@ -2,7 +2,7 @@ import cron from 'node-cron';
 import { pool } from '../database/connection';
 import { sendReportEmail, ReportData } from '../utils/email';
 import { generateReport } from '../utils/reportRenderer';
-import { updateProjectData } from './analyzer';
+import { updateProjectData, withTimeout } from './analyzer';
 
 // Fonction pour obtenir la date/heure en heure française
 function getFrenchTime(): Date {
@@ -185,7 +185,15 @@ cron.schedule('0 10 * * *', async () => {
 });
 
 // Fonction pour analyser automatiquement tous les projets actifs
+let analysisRunning = false;
+
 async function analyzeAllActiveProjects() {
+  // une seule analyse à la fois : un tour encore en cours n'est jamais doublé par le suivant
+  if (analysisRunning) {
+    console.log('   ⏭️  Analyse précédente encore en cours, tour sauté');
+    return;
+  }
+  analysisRunning = true;
   try {
     console.log('🔄 Démarrage de l\'analyse automatique de tous les projets actifs...');
     
@@ -193,7 +201,8 @@ async function analyzeAllActiveProjects() {
     const projectsResult = await pool.query(
       `SELECT p.id, p.domain, p.url FROM projects p
        LEFT JOIN customers c ON c.id = p.customer_id
-       WHERE p.status = 'active' AND COALESCE(c.is_active_client, true) = true`
+       WHERE p.status = 'active' AND COALESCE(c.is_active_client, true) = true
+       ORDER BY p.last_analyzed_at ASC NULLS FIRST`
     );
 
     if (projectsResult.rows.length === 0) {
@@ -215,7 +224,8 @@ async function analyzeAllActiveProjects() {
         batch.map(async (project: any) => {
           try {
             console.log(`   🔍 Analyse de ${project.domain} (ID: ${project.id})...`);
-            await updateProjectData(project.id);
+            // liens, SSL, serveur chaque heure ; PageSpeed au plus une fois par jour (check du matin)
+            await withTimeout(updateProjectData(project.id, { pagespeed: 'auto' }), 4 * 60 * 1000, 'analyse');
             console.log(`   ✅ ${project.domain} analysé avec succès`);
           } catch (error: any) {
             console.error(`   ❌ Erreur lors de l'analyse de ${project.domain}:`, error.message);
@@ -232,6 +242,8 @@ async function analyzeAllActiveProjects() {
     console.log('✅ Analyse automatique terminée');
   } catch (error: any) {
     console.error('❌ Erreur lors de l\'analyse automatique des projets:', error.message);
+  } finally {
+    analysisRunning = false;
   }
 }
 

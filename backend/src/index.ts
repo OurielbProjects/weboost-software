@@ -31,6 +31,8 @@ import credentialRoutes from './routes/credentials';
 import agentRoutes from './routes/agents';
 import monitorRoutes from './routes/monitor';
 import statsRoutes from './routes/stats';
+import dailyCheckRoutes from './routes/dailyCheck';
+import { migrateDailyCheck } from './services/dailyCheck';
 import { migrateMonitoring } from './database/migrate-monitoring';
 import { migrateAgents } from './database/migrate-agents';
 import { securityHeaders, apiLimiter, validateInput } from './middleware/security';
@@ -84,6 +86,7 @@ app.use('/api/credentials', credentialRoutes);
 app.use('/api/agents', agentRoutes);
 app.use('/api/monitor', monitorRoutes);
 app.use('/api/stats', statsRoutes);
+app.use('/api/daily-check', dailyCheckRoutes);
 
 // Health check
 app.get('/api/health', async (req, res) => {
@@ -108,6 +111,7 @@ initializeDatabase()
   .then(() => migrateCredentials())
   .then(() => migrateAgents())
   .then(() => migrateMonitoring())
+  .then(() => migrateDailyCheck())
   .then(() => {
     console.log('✅ Database initialized');
     app.listen(PORT, () => {
@@ -122,6 +126,9 @@ initializeDatabase()
 
     // Surveillance des sites en temps réel + alertes Telegram
     import('./services/monitor').then((m) => m.startMonitoring());
+
+    // Check du matin (09:00 heure d'Israël) : notes, captures, conseils
+    import('./services/dailyCheck').then((m) => m.scheduleDailyCheck());
   })
   .catch((error) => {
     console.error('❌ Database initialization failed:', error);

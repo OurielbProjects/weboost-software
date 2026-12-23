@@ -5,63 +5,103 @@ import { pool } from '../database/connection';
 
 // Configuration PageSpeed Insights API
 const PAGESPEED_API_KEY = process.env.PAGESPEED_API_KEY || '';
-const PAGESPEED_API_URL = 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed';
+const PAGESPEED_API_URL = process.env.PAGESPEED_API_URL || 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed';
 
-// Fonction pour analyser un site avec PageSpeed Insights
+// Coupe une promesse trop longue : une analyse bloquée ne doit jamais figer toute la file
+export function withTimeout<T>(p: Promise<T>, ms: number, label = 'opération'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${label} : délai dépassé (${Math.round(ms / 1000)} s)`)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+const ms = (a: any) => (typeof a?.numericValue === 'number' ? a.numericValue : null);
+
+// Analyse Lighthouse complète via PageSpeed Insights (gratuit, aucune IA).
+// Renvoie les notes, les signaux web essentiels, une capture de la page d'accueil et les conseils (en français).
+export async function runLighthouse(url: string, strategy: 'mobile' | 'desktop' = 'mobile', apiKey?: string): Promise<any> {
+  const key = apiKey || PAGESPEED_API_KEY;
+  const qs = new URLSearchParams({ url: /^https?:\/\//i.test(url) ? url : `https://${url}`, strategy, locale: 'fr' });
+  if (key) qs.set('key', key); // sans clé, l'API fonctionne avec un quota réduit
+  for (const c of ['performance', 'accessibility', 'best-practices', 'seo']) qs.append('category', c);
+  const response = await axios.get(`${PAGESPEED_API_URL}?${qs.toString()}`, { timeout: 90000 });
+
+  const lh = response.data.lighthouseResult;
+  const cat = lh.categories || {};
+  const a = lh.audits || {};
+  const sc = (k: string) => Math.round((cat[k]?.score || 0) * 100);
+  const performance = sc('performance'), accessibility = sc('accessibility'), bestPractices = sc('best-practices'), seo = sc('seo');
+
+  // Conseils : opportunités chiffrées d'abord, puis les audits ratés les plus importants
+  const refs: Record<string, { weight: number; group: string }> = {};
+  const METRICS = new Set(['first-contentful-paint', 'largest-contentful-paint', 'total-blocking-time', 'cumulative-layout-shift', 'speed-index', 'interactive', 'max-potential-fid', 'first-meaningful-paint']);
+  for (const [cid, c] of Object.entries<any>(cat)) {
+    for (const r of c.auditRefs || []) {
+      if (r.group === 'metrics' || METRICS.has(r.id)) continue; // les mesures ne sont pas des conseils
+      if (!refs[r.id] || r.weight > refs[r.id].weight) refs[r.id] = { weight: r.weight || 0, group: cid };
+    }
+  }
+  const advice: any[] = [];
+  for (const [id, au] of Object.entries<any>(a)) {
+    if (au.score === null || au.score === undefined || au.score >= 0.9 || METRICS.has(id)) continue;
+    if (['manual', 'notApplicable', 'informative'].includes(au.scoreDisplayMode)) continue;
+    const ref = refs[id];
+    const savingsMs = au.details?.overallSavingsMs || au.metricSavings?.LCP || 0;
+    const savingsKb = au.details?.overallSavingsBytes ? Math.round(au.details.overallSavingsBytes / 1024) : 0;
+    if (!ref && !savingsMs && !savingsKb) continue;
+    advice.push({
+      id,
+      title: au.title,
+      detail: String(au.displayValue || ''),
+      category: ref?.group || 'performance',
+      savingsMs: Math.round(savingsMs) || 0,
+      savingsKb,
+      impact: (savingsMs || 0) / 100 + savingsKb / 100 + (ref?.weight || 0) * (1 - (au.score || 0)) * 0.6,
+    });
+  }
+  advice.sort((x, y) => y.impact - x.impact);
+
+  return {
+    strategy,
+    score: Math.round(performance * 0.4 + accessibility * 0.2 + bestPractices * 0.2 + seo * 0.2),
+    performance, accessibility, bestPractices, seo,
+    metrics: {
+      fcp: ms(a['first-contentful-paint']),
+      lcp: ms(a['largest-contentful-paint']),
+      tbt: ms(a['total-blocking-time']),
+      cls: a['cumulative-layout-shift']?.numericValue ?? null,
+      si: ms(a['speed-index']),
+      tti: ms(a['interactive']),
+      ttfb: ms(a['server-response-time']),
+      bytes: a['total-byte-weight']?.numericValue ? Math.round(a['total-byte-weight'].numericValue / 1024) : null,
+    },
+    screenshot: a['final-screenshot']?.details?.data || null, // data:image/jpeg;base64,…
+    advice: advice.slice(0, 12).map(({ impact, ...rest }) => rest),
+    finalUrl: lh.finalDisplayedUrl || lh.finalUrl || url,
+    runWarnings: (lh.runWarnings || []).slice(0, 3),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+// Version courte (mobile) pour la note de santé des projets
+export function perfFromLighthouse(r: any) {
+  return {
+    score: r.score,
+    performance: r.performance,
+    accessibility: r.accessibility,
+    bestPractices: r.bestPractices,
+    seo: r.seo,
+    loadTime: r.metrics.fcp ? Math.round(r.metrics.fcp / 1000) : 0,
+    timeToInteractive: r.metrics.tti ? Math.round(r.metrics.tti / 1000) : 0,
+    totalBlockingTime: Math.round(r.metrics.tbt || 0),
+    pageSize: r.metrics.bytes || 0,
+    timestamp: r.fetchedAt,
+  };
+}
+
 export async function analyzeSitePerformance(url: string, apiKey?: string): Promise<any> {
   try {
-    const keyToUse = apiKey || PAGESPEED_API_KEY;
-    if (!keyToUse) {
-      console.warn('⚠️ PageSpeed API key not configured');
-      return null;
-    }
-
-    // L'API attend un paramètre « category » par catégorie (une liste séparée par des virgules = erreur 400)
-    const qs = new URLSearchParams({ url: /^https?:\/\//i.test(url) ? url : `https://${url}`, key: keyToUse, strategy: 'mobile' });
-    for (const c of ['performance', 'accessibility', 'best-practices', 'seo']) qs.append('category', c);
-    const response = await axios.get(`${PAGESPEED_API_URL}?${qs.toString()}`, {
-      timeout: 60000, // les analyses Lighthouse prennent souvent 20 à 40 s
-    });
-
-    const data = response.data;
-    const lighthouseResult = data.lighthouseResult;
-    const categories = lighthouseResult.categories;
-
-    // Calculer la note globale sur 100
-    const performanceScore = Math.round((categories.performance?.score || 0) * 100);
-    const accessibilityScore = Math.round((categories.accessibility?.score || 0) * 100);
-    const bestPracticesScore = Math.round((categories['best-practices']?.score || 0) * 100);
-    const seoScore = Math.round((categories.seo?.score || 0) * 100);
-
-    // Note globale (moyenne pondérée)
-    const overallScore = Math.round(
-      (performanceScore * 0.4) +
-      (accessibilityScore * 0.2) +
-      (bestPracticesScore * 0.2) +
-      (seoScore * 0.2)
-    );
-
-    // Métriques de performance
-    const metrics = lighthouseResult.audits;
-    const loadTime = metrics['first-contentful-paint']?.numericValue || 0;
-    const timeToInteractive = metrics['interactive']?.numericValue || 0;
-    const totalBlockingTime = metrics['total-blocking-time']?.numericValue || 0;
-
-    // Taille de la page
-    const pageSize = metrics['total-byte-weight']?.numericValue || 0;
-
-    return {
-      score: overallScore,
-      performance: performanceScore,
-      accessibility: accessibilityScore,
-      bestPractices: bestPracticesScore,
-      seo: seoScore,
-      loadTime: Math.round(loadTime / 1000), // en secondes
-      timeToInteractive: Math.round(timeToInteractive / 1000),
-      totalBlockingTime: Math.round(totalBlockingTime),
-      pageSize: Math.round(pageSize / 1024), // en KB
-      timestamp: new Date().toISOString(),
-    };
+    return perfFromLighthouse(await runLighthouse(url, 'mobile', apiKey));
   } catch (error: any) {
     console.error('Error analyzing site performance:', error.response?.data?.error?.message || error.message);
     return null;
@@ -143,7 +183,9 @@ export async function checkBrokenLinks(url: string): Promise<any[]> {
     
     // Récupérer le contenu HTML de la page
     const response = await axios.get(url, {
-      timeout: 10000,
+      timeout: 15000,
+      maxContentLength: 5 * 1024 * 1024,
+      responseType: 'text',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
@@ -186,7 +228,7 @@ export async function checkBrokenLinks(url: string): Promise<any[]> {
     }
 
     // Vérifier chaque lien
-    for (const link of links.slice(0, 50)) { // Limiter à 50 liens pour éviter les timeouts
+    for (const link of Array.from(new Set(links)).slice(0, 50)) { // Limiter à 50 liens pour éviter les timeouts
       // Ignorer les endpoints WordPress (système CMS)
       if (isWordPressEndpoint(link)) {
         continue;
@@ -198,10 +240,15 @@ export async function checkBrokenLinks(url: string): Promise<any[]> {
       }
       
       try {
-        const linkResponse = await axios.head(link, {
-          timeout: 5000,
+        let linkResponse = await axios.head(link, {
+          timeout: 8000,
+          maxRedirects: 5,
           validateStatus: (status) => status < 500, // Accepter les codes < 500
         });
+        // HEAD refusé par certains serveurs : on confirme avec GET avant de déclarer le lien cassé
+        if (linkResponse.status === 405 || linkResponse.status === 403) {
+          linkResponse = await axios.get(link, { timeout: 8000, maxRedirects: 5, maxContentLength: 3 * 1024 * 1024, validateStatus: (st) => st < 500 });
+        }
 
         // Ignorer les codes 403 pour les endpoints WordPress (même si le pattern n'a pas matché)
         if (linkResponse.status === 403 && isWordPressEndpoint(link)) {
@@ -289,10 +336,14 @@ export function filterBrokenLinks(brokenLinks: any[], baseUrl: string): any[] {
 
 // Vérifie le certificat SSL d'un site
 export async function checkSSLCertificate(url: string): Promise<any> {
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
   try {
     const urlObj = new URL(url);
 
     if (urlObj.protocol !== 'https:') {
+      // l'adresse enregistrée est en http:// : on vérifie quand même si le site répond en HTTPS
+      const viaHttps = await checkSSLCertificate(`https://${urlObj.host}/`);
+      if (viaHttps.hasSSL) return viaHttps;
       return {
         hasSSL: false,
         valid: false,
@@ -391,10 +442,10 @@ export async function checkServerStatus(url: string): Promise<any> {
   try {
     const startTime = Date.now();
     
-    const response = await axios.head(url, {
-      timeout: 10000,
-      validateStatus: () => true, // Accepter tous les codes de statut
-    });
+    const opts = { timeout: 15000, maxRedirects: 5, validateStatus: () => true, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 WeboostMonitor' } };
+    let response = await axios.head(url, opts);
+    // beaucoup de serveurs refusent HEAD (405/403) : on confirme avec un vrai GET
+    if (response.status >= 400) response = await axios.get(url, { ...opts, maxContentLength: 5 * 1024 * 1024, responseType: 'text' });
 
     const responseTime = Date.now() - startTime;
     const isActive = response.status >= 200 && response.status < 400;
@@ -417,7 +468,15 @@ export async function checkServerStatus(url: string): Promise<any> {
 }
 
 // Fonction pour mettre à jour les données d'un projet
-export async function updateProjectData(projectId: number) {
+export interface UpdateOptions {
+  // 'auto' : PageSpeed seulement si la dernière mesure a plus de 20 h ; 'force' : toujours ; 'skip' : jamais
+  pagespeed?: 'auto' | 'force' | 'skip';
+  // mesure déjà faite (check du matin) : évite un second appel PageSpeed
+  perf?: any;
+}
+
+export async function updateProjectData(projectId: number, opts: UpdateOptions = {}) {
+  const mode = opts.pagespeed || 'force';
   try {
     // Récupérer le projet avec les clés API du client
     const projectResult = await pool.query(
@@ -455,11 +514,15 @@ export async function updateProjectData(projectId: number) {
     // Analyser les performances, liens cassés, statut serveur et SSL en parallèle
     // PageSpeed peut échouer ponctuellement : on garde alors la dernière mesure connue
     const previousPerf = project.performance_data && project.performance_data.score !== undefined ? project.performance_data : null;
+    const prevAge = previousPerf?.timestamp ? Date.now() - new Date(previousPerf.timestamp).getTime() : Infinity;
+    const needPerf = !opts.perf && (mode === 'force' || (mode === 'auto' && prevAge > 20 * 3600 * 1000));
+    const safe = <T,>(p: Promise<T>, msLimit: number, fallback: T, label: string) =>
+      withTimeout(p, msLimit, label).catch((e) => { console.warn(`   ⚠️ ${project.domain} — ${e.message}`); return fallback; });
     const [freshPerformance, brokenLinks, serverStatus, sslData] = await Promise.all([
-      analyzeSitePerformance(url, pagespeedKey),
-      checkBrokenLinks(url),
-      checkServerStatus(url),
-      checkSSLCertificate(url),
+      opts.perf ? Promise.resolve(opts.perf) : needPerf ? safe(analyzeSitePerformance(url, pagespeedKey), 100000, null, 'PageSpeed') : Promise.resolve(null),
+      safe(checkBrokenLinks(url), 90000, [] as any[], 'liens'),
+      safe(checkServerStatus(url), 20000, { status: 'inactive', responseTime: 0, httpStatus: 0, error: 'Délai dépassé', checkedAt: new Date().toISOString() } as any, 'serveur'),
+      safe(checkSSLCertificate(url), 25000, { hasSSL: false, valid: false, error: 'Délai dépassé', checkedAt: new Date().toISOString() } as any, 'SSL'),
     ]);
 
     // Calculer le score de santé

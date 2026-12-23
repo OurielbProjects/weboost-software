@@ -20,6 +20,7 @@ const Agents = lazy(() => import('./pages/Agents'));
 const AgentDetail = lazy(() => import('./pages/AgentDetail'));
 const Monitoring = lazy(() => import('./pages/Monitoring'));
 const Stats = lazy(() => import('./pages/Stats'));
+const DailyCheck = lazy(() => import('./pages/DailyCheck'));
 const page = (el: JSX.Element) => <Suspense fallback={<div className="p-6 text-sm text-gray-500">Chargement…</div>}>{el}</Suspense>;
 import Layout from './components/Layout';
 import PrivateRoute from './components/PrivateRoute';
@@ -44,6 +45,7 @@ function App() {
           <Route path="agents/:id" element={page(<AgentDetail />)} />
           <Route path="monitoring" element={page(<Monitoring />)} />
           <Route path="stats" element={page(<Stats />)} />
+          <Route path="check-du-matin" element={page(<DailyCheck />)} />
           <Route path="projects" element={<Projects />} />
           <Route path="projects/:id" element={<ProjectDetail />} />
           <Route path="customers" element={<Customers />} />
