@@ -31,6 +31,8 @@ interface Customer {
   monthly_fee?: number | string | null;
   billing_currency?: string;
   extra_services?: any[];
+  price_basis?: 'HT' | 'TTC';
+  vat_rate?: number | string | null;
 }
 
 interface Invoice {

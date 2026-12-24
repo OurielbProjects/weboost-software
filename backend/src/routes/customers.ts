@@ -46,6 +46,7 @@ function cleanExtras(v: any) {
     }));
 }
 const ACCOUNT_TYPES = ['client', 'internal'];
+const vatRate = (v: any) => (v === '' || v === null || v === undefined || isNaN(Number(v)) || Number(v) < 0 || Number(v) > 50 ? null : Math.round(Number(v) * 100) / 100);
 const CURRENCIES = ['ILS', 'EUR', 'USD', 'GBP'];
 
 // Get all customers
@@ -116,6 +117,8 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
       monthly_fee,
       billing_currency,
       extra_services,
+      price_basis,
+      vat_rate,
     } = req.body;
 
     if (!name) {
@@ -131,8 +134,8 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
           `INSERT INTO customers (
             name, email, phone, address, company_number, website_url, contract_file_path,
             custom_fields, collaboration_start_date, services, api_keys, user_id, created_by,
-            account_type, monthly_fee, billing_currency, extra_services
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            account_type, monthly_fee, billing_currency, extra_services, price_basis, vat_rate
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
           RETURNING *`,
           [
             name, email, phone, address, company_number || null, website_url, contract_file_path,
@@ -146,6 +149,8 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
             money(monthly_fee),
             CURRENCIES.includes(billing_currency) ? billing_currency : 'ILS',
             JSON.stringify(cleanExtras(extra_services)),
+            price_basis === 'TTC' ? 'TTC' : 'HT',
+            vatRate(vat_rate) ?? (CURRENCIES.includes(billing_currency) && billing_currency !== 'ILS' ? 0 : 18),
           ]
         );
 
@@ -177,6 +182,8 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
       monthly_fee,
       billing_currency,
       extra_services,
+      price_basis,
+      vat_rate,
     } = req.body;
 
     const updates: string[] = [];
@@ -251,6 +258,14 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
     if (billing_currency !== undefined && CURRENCIES.includes(billing_currency)) {
       updates.push(`billing_currency = $${paramCount++}`);
       values.push(billing_currency);
+    }
+    if (price_basis === 'HT' || price_basis === 'TTC') {
+      updates.push(`price_basis = $${paramCount++}`);
+      values.push(price_basis);
+    }
+    if (vat_rate !== undefined && vatRate(vat_rate) !== null) {
+      updates.push(`vat_rate = $${paramCount++}`);
+      values.push(vatRate(vat_rate));
     }
     if (extra_services !== undefined) {
       updates.push(`extra_services = $${paramCount++}`);

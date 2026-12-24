@@ -30,6 +30,8 @@ interface Customer {
   monthly_fee?: number | string | null;
   billing_currency?: string;
   extra_services?: any[];
+  price_basis?: 'HT' | 'TTC';
+  vat_rate?: number | string | null;
 }
 
 interface ClientUser {
@@ -60,6 +62,8 @@ export default function Customers() {
     account_type: 'client' as 'client' | 'internal',
     monthly_fee: '' as string,
     billing_currency: 'ILS',
+    price_basis: 'HT' as 'HT' | 'TTC',
+    vat_rate: '18',
   });
   const [tab, setTab] = useState<'clients' | 'internal' | 'former'>('clients');
 
@@ -87,7 +91,7 @@ export default function Customers() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (user?.role !== 'admin') return;
-    const payload = { ...formData, monthly_fee: formData.monthly_fee === '' ? null : Number(formData.monthly_fee) };
+    const payload = { ...formData, monthly_fee: formData.monthly_fee === '' ? null : Number(formData.monthly_fee), vat_rate: Number(formData.vat_rate || 0) };
 
     try {
       if (editingCustomer) {
@@ -111,6 +115,8 @@ export default function Customers() {
         account_type: 'client',
         monthly_fee: '',
         billing_currency: 'ILS',
+        price_basis: 'HT',
+        vat_rate: '18',
       });
       fetchCustomers();
     } catch (error: any) {
@@ -135,6 +141,8 @@ export default function Customers() {
       account_type: customer.account_type || 'client',
       monthly_fee: customer.monthly_fee != null ? String(Number(customer.monthly_fee)) : '',
       billing_currency: customer.billing_currency || 'ILS',
+      price_basis: customer.price_basis === 'TTC' ? 'TTC' : 'HT',
+      vat_rate: customer.vat_rate != null ? String(Number(customer.vat_rate)) : '18',
     });
     setShowModal(true);
   };
@@ -221,7 +229,7 @@ export default function Customers() {
           {tab === 'clients' && Object.keys(mrr).length > 0 && (
             <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
               <Wallet size={16} className="text-primary-500" />
-              Facturé chaque mois : <b className="text-gray-900 dark:text-gray-100">{Object.entries(mrr).map(([cur, v]) => fmtMoney(v, cur)).join(' + ')}</b>
+              Facturé chaque mois : <b className="text-gray-900 dark:text-gray-100">{Object.entries(mrr).map(([cur, v]) => fmtMoney(v, cur)).join(' + ')} HT</b>
               {counts.noFee > 0 && <span className="text-gray-400">· {counts.noFee} sans montant</span>}
             </div>
           )}
@@ -256,7 +264,7 @@ export default function Customers() {
                   )}
                   {!isInternal(customer) && billingOf(customer).mrr > 0 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-primary-500/10 text-primary-700 dark:text-primary-300">
-                      {fmtMoney(billingOf(customer).mrr, billingOf(customer).currency)} / mois
+                      {fmtMoney(billingOf(customer).mrr, billingOf(customer).currency)} HT / mois{billingOf(customer).vatRate === 0 ? ' · TVA 0 %' : ''}
                     </span>
                   )}
                 </div>
@@ -437,6 +445,21 @@ export default function Customers() {
                       <option value="ILS">₪ ILS</option><option value="EUR">€ EUR</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option>
                     </select>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <div className="inline-flex rounded-xl bg-gray-100 dark:bg-white/[0.05] p-1 text-xs" role="group" aria-label="Montant HT ou TTC">
+                      {(['HT', 'TTC'] as const).map((k) => (
+                        <button type="button" key={k} onClick={() => setFormData({ ...formData, price_basis: k })} className={`px-2.5 py-1 rounded-lg ${formData.price_basis === k ? 'bg-white dark:bg-white/10 shadow-sm font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500'}`}>{k}</button>
+                      ))}
+                    </div>
+                    <select value={['18', '0'].includes(formData.vat_rate) ? formData.vat_rate : 'other'} onChange={(e) => setFormData({ ...formData, vat_rate: e.target.value === 'other' ? '17' : e.target.value })} className="input !py-1.5 !w-auto text-xs" aria-label="TVA">
+                      <option value="18">TVA 18 % · Israël</option>
+                      <option value="0">TVA 0 % · client à l'étranger</option>
+                      <option value="other">Autre taux</option>
+                    </select>
+                    {!['18', '0'].includes(formData.vat_rate) && (
+                      <input type="number" min="0" max="50" step="0.5" value={formData.vat_rate} onChange={(e) => setFormData({ ...formData, vat_rate: e.target.value })} className="input !py-1.5 !w-20 text-xs" aria-label="Taux de TVA" />
+                    )}
+                  </div>
                   <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Les services en extra s'ajoutent dans la fiche du client.</p>
                 </div>
               )}
@@ -541,6 +564,8 @@ export default function Customers() {
                       account_type: 'client',
                       monthly_fee: '',
                       billing_currency: 'ILS',
+                      price_basis: 'HT',
+                      vat_rate: '18',
                     });
                   }}
                   className="btn btn-secondary flex-1"

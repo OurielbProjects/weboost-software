@@ -97,7 +97,7 @@ router.get('/overview', async (_req, res) => {
 
     // ---------- Facturation prévue (fiches clients) ----------
     const billingRows = await safe(pool.query(
-      `SELECT id, name, monthly_fee, billing_currency, extra_services FROM customers
+      `SELECT id, name, monthly_fee, billing_currency, extra_services, price_basis, vat_rate FROM customers
        WHERE COALESCE(is_active_client, true) AND COALESCE(account_type, 'client') = 'client'`), { rows: [] } as any);
     const mrrByCurrency: Record<string, number> = {};
     const thisMonthByCurrency: Record<string, number> = {};

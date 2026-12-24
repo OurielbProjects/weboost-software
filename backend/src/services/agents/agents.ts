@@ -8,6 +8,7 @@ import {
   adsContext, seoContext, designContext, socialContext, teamMessagesFor, expertWorkFor, saveFindings,
 } from './experts';
 import { insertProposedPosts } from '../social';
+import { monthlyBilling } from '../../database/migrate-business';
 
 // ============================================================
 //  Plateforme d'agents Weboost
@@ -123,10 +124,15 @@ export async function clientContext(customerId: number) {
   const extras = Array.isArray(c.extra_services) ? c.extra_services : [];
   return {
     type_de_compte: c.account_type === 'internal' ? "projet d'Ouriel (pas un client : pas de facturation ni de relance)" : 'client',
-    facturation_prevue: c.account_type === 'internal' ? undefined : {
-      forfait_mensuel: c.monthly_fee != null ? `${Number(c.monthly_fee)} ${c.billing_currency || 'ILS'}` : 'non renseigné',
-      extras: extras.map((e: any) => `${e.label} : ${e.amount} ${c.billing_currency || 'ILS'} ${e.recurring ? 'chaque mois' : `une fois (${e.month || '?'})`}`),
-    },
+    facturation_prevue: c.account_type === 'internal' ? undefined : (() => {
+      const b = monthlyBilling(c);
+      return {
+        par_mois_HT: c.monthly_fee != null || b.mrr ? `${b.mrr} ${b.currency}` : 'non renseigné',
+        tva: `${b.vatRate} %${b.vatRate === 0 ? ' (client à l\'étranger)' : ''}`,
+        par_mois_TTC: `${b.mrrTtc} ${b.currency}`,
+        extras: extras.map((e: any) => `${e.label} : ${e.amount} ${c.billing_currency || 'ILS'} ${c.price_basis === 'TTC' ? 'TTC' : 'HT'} ${e.recurring ? 'chaque mois' : `une fois (${e.month || '?'})`}`),
+      };
+    })(),
     client: {
       nom: c.name, email: c.email, telephone: c.phone, site: c.website_url,
       services: c.services, debut_collaboration: c.collaboration_start_date,
@@ -156,13 +162,13 @@ export async function clientContext(customerId: number) {
 }
 
 async function expectedBilling() {
-  const r = await pool.query(`SELECT name, monthly_fee, billing_currency, extra_services FROM customers
+  const r = await pool.query(`SELECT name, monthly_fee, billing_currency, extra_services, price_basis, vat_rate FROM customers
     WHERE COALESCE(is_active_client, true) AND COALESCE(account_type, 'client') = 'client'`).catch(() => ({ rows: [] as any[] }));
-  const month = new Date().toISOString().slice(0, 7);
   return r.rows.map((c: any) => {
-    const ex = Array.isArray(c.extra_services) ? c.extra_services : [];
-    const extra = ex.filter((e: any) => e.recurring || e.month === month).reduce((s: number, e: any) => s + Number(e.amount || 0), 0);
-    return { client: c.name, forfait: c.monthly_fee != null ? Number(c.monthly_fee) : 'non renseigné', extras_ce_mois: extra, devise: c.billing_currency || 'ILS' };
+    const b = monthlyBilling(c);
+    return c.monthly_fee == null && !b.total
+      ? { client: c.name, forfait: 'non renseigné' }
+      : { client: c.name, ce_mois_HT: b.total, tva: `${b.vatRate} %`, ce_mois_TTC: b.totalTtc, devise: b.currency };
   });
 }
 
