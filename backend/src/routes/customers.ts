@@ -28,6 +28,8 @@ if (!fs.existsSync('uploads/contracts/')) {
   fs.mkdirSync('uploads/contracts/', { recursive: true });
 }
 
+import { ensureSiteForCustomer } from '../services/sites';
+
 const truthy = (v: any) => v === true || v === 'true' || v === '1' || v === 1 || v === 'on';
 const money = (v: any) => (v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
 function cleanExtras(v: any) {
@@ -154,6 +156,7 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
           ]
         );
 
+    await ensureSiteForCustomer(result.rows[0].id).catch((e) => console.warn('Site:', e.message));
     res.status(201).json({ customer: result.rows[0] });
   } catch (error) {
     console.error('Create customer error:', error);
@@ -288,6 +291,7 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
       return res.status(404).json({ error: 'Client non trouvé' });
     }
 
+    if (website_url !== undefined || is_active_client !== undefined) await ensureSiteForCustomer(result.rows[0].id).catch((e) => console.warn('Site:', e.message));
     res.json({ customer: result.rows[0] });
   } catch (error) {
     console.error('Update customer error:', error);

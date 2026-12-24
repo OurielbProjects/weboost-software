@@ -124,6 +124,7 @@ initializeDatabase()
   .then(() => migrateExperts())
   .then(() => migrateSeo())
   .then(() => migrateSocial())
+  .then(() => import('./services/sites').then((m) => m.backfillSites()))
   .then(() => {
     console.log('✅ Database initialized');
     app.listen(PORT, () => {
