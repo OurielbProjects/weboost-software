@@ -51,6 +51,7 @@ function outputFor(agent: any) {
 }
 ${TEAM}
 Les "memos" servent à travailler ensemble : transmets à un collègue ce qui le concerne (ex. Adam signale à Léa une créa usée, Sofia demande à Tal de relayer un article, Léa prévient Sofia d'un nouveau visuel d'accueil). 0 à 3 memos, seulement s'ils sont utiles ; tiens compte de ceux que tu as reçus (messages_de_l_equipe).
+Ne propose JAMAIS ce que le logiciel fait déjà tout seul : ajout au suivi du site renseigné sur la fiche d'un compte, surveillance des sites toutes les 2 min et alertes Telegram, analyse horaire, check du matin à 9 h (vitesse, SEO, captures), audits des experts, publication des posts validés. Une "task" est une tâche qu'Ouriel fera lui-même (ou fera faire) : formule-la comme une action concrète pour lui.
 Maximum ${expert ? 6 : 4} actions, seulement si elles sont utiles. Reste bref : constats et actions en une ligne chacun. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.
 ${expert ? EXPERT_OUTPUT_EXTRA + EXPERT_OUTPUT_KINDS : ''}${agent.type === 'social' ? '\n' + SOCIAL_OUTPUT_EXTRA : ''}${agent.type === 'client' ? CLIENT_OUTPUT_EXTRA : ''}`;
 }

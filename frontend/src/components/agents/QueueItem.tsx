@@ -14,6 +14,15 @@ export interface QueueEntry {
 }
 
 const KIND: Record<string, string> = { task: 'Tâche', message: 'Message', info: 'Info', article: 'Article', creative: 'Visuel', design: 'Habillage site' };
+// Ce que fait le bouton vert, selon le type de proposition
+const APPROVE_LABEL: Record<string, string> = {
+  task: 'Ajouter à ma CheckList', message: 'Préparer l’envoi', info: 'Bien noté',
+  article: 'Lancer la rédaction', creative: 'Lancer la création', design: 'Lancer la création',
+};
+const HINT: Record<string, string> = {
+  task: 'Une tâche pour toi : elle part dans ta CheckList, le logiciel ne la fait pas à ta place.',
+  message: 'Rien n’est envoyé automatiquement : tu copies le message ou tu l’ouvres dans WhatsApp / ton e-mail.',
+};
 const PRODUCES: Record<string, string> = { article: 'Sofia rédige l’article', creative: 'Léa prépare le dossier créatif', design: 'Léa prépare la proposition' };
 
 // Une action proposée par un agent : Valider / Refuser. Rien ne part sans ce clic.
@@ -58,10 +67,11 @@ export default function QueueItem({ item, onDone }: { item: QueueEntry; onDone?:
         <div className="mt-2 text-xs rounded-xl bg-gray-50 dark:bg-surface-800 p-2 text-gray-700 dark:text-gray-300 whitespace-pre-line" dir="auto">{message}</div>
       )}
 
+      {state === 'pending' && HINT[item.kind] && <div className="mt-2 text-[11px] text-gray-400 leading-snug">{HINT[item.kind]}</div>}
       {state === 'pending' ? (
         <div className="flex gap-2 mt-3">
           <button disabled={busy} onClick={() => decide('approve')} className="flex-1 min-h-[36px] rounded-xl bg-green-500/15 text-green-600 dark:text-green-400 text-xs font-bold flex items-center justify-center gap-1 hover:bg-green-500/25">
-            <Check size={14} /> Valider
+            <Check size={14} /> {APPROVE_LABEL[item.kind] || 'Valider'}
           </button>
           <button disabled={busy} onClick={() => decide('reject')} className="flex-1 min-h-[36px] rounded-xl bg-red-500/10 text-red-500 dark:text-red-300 text-xs font-bold flex items-center justify-center gap-1 hover:bg-red-500/20">
             <X size={14} /> Refuser
@@ -70,7 +80,7 @@ export default function QueueItem({ item, onDone }: { item: QueueEntry; onDone?:
       ) : (
         <div className={`mt-2 text-xs font-bold ${state === 'approved' ? 'text-green-600 dark:text-green-400' : 'text-gray-400'}`}>
           {state === 'approved'
-            ? item.kind === 'task' ? '✓ Validé, ajouté à ta CheckList'
+            ? item.kind === 'task' ? <>✓ Ajouté à ta CheckList · <a href="/checklist" className="underline">l’ouvrir</a></>
               : PRODUCES[item.kind] ? `✓ Validé : ${PRODUCES[item.kind]} (1 à 2 min), à retrouver dans « Livrables »`
               : '✓ Validé'
             : '✕ Refusé'}
