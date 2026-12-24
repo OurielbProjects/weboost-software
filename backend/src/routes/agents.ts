@@ -5,7 +5,7 @@ import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 import {
   ensureAgents, connectorsStatus, runMorningBriefing, runAgent, isRunning, chatWithAgent, analyzeFileWithAgent, runTeamMeeting,
 } from '../services/agents/agents';
-import { startDeliverable } from '../services/agents/experts';
+import { startDeliverable, expertWorkFor } from '../services/agents/experts';
 import { isSumitConfigured, listSumitDocuments, summarizeDocuments } from '../services/connectors/sumit';
 
 const router = express.Router();
@@ -191,7 +191,7 @@ router.get('/:id', async (req, res) => {
         pool.query(`SELECT id, domain, url, status, health_score, alerts FROM projects WHERE customer_id = $1`, [agent.customer_id]),
         pool.query(`SELECT id, title, status, priority, created_at FROM tickets WHERE customer_id = $1 AND status IN ('open','in_progress') ORDER BY created_at DESC`, [agent.customer_id]),
       ]);
-      extra = { projects: projects.rows, tickets: tickets.rows };
+      extra = { projects: projects.rows, tickets: tickets.rows, work: await expertWorkFor(agent.customer_id) };
     }
     const accounts = (await pool.query(`SELECT id, name, COALESCE(account_type, 'client') AS account_type FROM customers WHERE COALESCE(is_active_client, true) ORDER BY name`)).rows;
     res.json({ agent, reports: reports.rows, messages: messages.rows.reverse(), queue: queue.rows, deliverables: deliverables.rows, memos: memos.rows, accounts, ...extra, connectors: connectorsStatus() });

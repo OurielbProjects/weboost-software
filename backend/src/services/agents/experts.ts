@@ -24,6 +24,7 @@ async function activeAccounts() {
   const r = await pool.query(`
     SELECT c.id, c.name, c.website_url, c.services, c.custom_fields, c.billing_currency,
            COALESCE(c.account_type, 'client') AS account_type,
+           (SELECT instructions FROM agents ag WHERE ag.slug = 'client-' || c.id) AS consignes,
            COALESCE(json_agg(json_build_object('id', p.id, 'domain', p.domain, 'url', p.url)) FILTER (WHERE p.id IS NOT NULL AND p.status = 'active'), '[]') AS projects
     FROM customers c LEFT JOIN projects p ON p.customer_id = c.id
     WHERE COALESCE(c.is_active_client, true) = true
@@ -66,7 +67,7 @@ export async function adsContext(agent: any) {
   const comptes: any[] = [];
   for (const c of accounts) {
     const f = c.custom_fields || {};
-    const row: any = { compte: c.name, type: kind(c), objectif: f.ads_goal || f.cpl_target ? { objectif: f.ads_goal, cpl_cible: f.cpl_target } : 'non renseigné' };
+    const row: any = { compte: c.name, type: kind(c), consignes_d_ouriel: c.consignes || undefined, objectif: f.ads_goal || f.cpl_target ? { objectif: f.ads_goal, cpl_cible: f.cpl_target } : 'non renseigné' };
     if (f.meta_ad_account_id && isMetaConfigured()) row.meta = await getMetaDeepDive(f.meta_ad_account_id);
     else if (f.meta_ad_account_id) row.meta = 'token Meta manquant sur le serveur';
     if (f.google_ads_customer_id && isGoogleAdsConfigured()) {
@@ -93,7 +94,7 @@ export async function seoContext(agent: any) {
       const audit = await getSeoAudit(p.id, p.url);
       const daily = (await pool.query(`SELECT data->'mobile'->>'seo' AS seo, data->'mobile'->>'performance' AS perf FROM daily_checks WHERE project_id = $1 ORDER BY check_date DESC LIMIT 1`, [p.id]).catch(() => ({ rows: [] }))).rows[0];
       sites.push({
-        compte: c.name, type: kind(c), service_seo: has(c, 'SEO') ? 'oui (SEO vendu)' : 'site seulement', domaine: p.domain,
+        compte: c.name, type: kind(c), consignes_d_ouriel: c.consignes || undefined, service_seo: has(c, 'SEO') ? 'oui (SEO vendu)' : 'site seulement', domaine: p.domain,
         note_seo_google: daily?.seo ? Number(daily.seo) : null, vitesse_mobile: daily?.perf ? Number(daily.perf) : null,
         audit: compactAudit(audit),
       });
@@ -123,6 +124,7 @@ export async function designContext(agent: any, withScreens = false) {
     comptes.push({
       compte: c.name,
       type: kind(c),
+      consignes_d_ouriel: c.consignes || undefined,
       public: audience === 'IL' ? 'Israël (hébreu)' : audience === 'FR' ? 'France (français)' : 'francophones et Israël',
       services: c.services.length ? c.services : 'non renseignés',
       sites: domains,
@@ -161,6 +163,7 @@ export async function socialContext(agent: any) {
       type: kind(c),
       public: audience === 'IL' ? 'Israël (hébreu)' : audience === 'FR' ? 'France (français)' : 'francophones et Israël',
       site: c.website_url || domains[0] || null,
+      consignes_d_ouriel: c.consignes || undefined,
       notes: c.custom_fields?.notes || c.custom_fields?.agent_notes || undefined,
       instagram_connecte: (conn as any).ok ? (conn as any).instagram || 'page Facebook seulement' : false,
       derniers_posts_instagram: (conn as any).ok ? await recentInstagramStats(c) : undefined,
@@ -202,7 +205,11 @@ Tu proposes les corrections les plus rentables d'abord, en donnant le texte corr
 Tu proposes aussi des articles de blog utiles pour le référencement : sujet, mot-clé principal, intention de recherche, langue. Une idée d'article = kind "article" (Ouriel validera, puis tu le rédigeras en entier). Une correction = kind "task".`,
 };
 
-export const EXPERT_OUTPUT_EXTRA = `Pour les kinds "article", "creative" et "design", ajoute dans l'action : "account": "nom exact du compte concerné", et "brief": "le cahier des charges en 2 à 5 phrases (mot-clé et langue pour un article ; format, accroche, texte à l'écran, légende et prompt d'image pour un visuel ; zones du site, couleurs, textes et dates de mise en ligne et de retrait pour un habillage)".`;
+export const EXPERT_OUTPUT_EXTRA = `Ajoute dans le JSON une clé "par_compte" : pour CHAQUE compte que tu as analysé, ce que tu as trouvé, pour que l'agent de ce compte le reprenne :
+[{ "account": "nom exact du compte", "priority": "haute | moyenne | basse | ok", "findings": ["2 à 5 constats précis et chiffrés"], "next": "la prochaine étape conseillée en une phrase" }]
+Mets "ok" quand tout va bien pour ce compte. Tu es le spécialiste : c'est toi qui fais l'analyse détaillée ; les agents clients s'appuient sur ton travail.
+`;
+export const EXPERT_OUTPUT_KINDS = `Chaque action qui concerne un compte doit avoir "account": "nom exact du compte" (elle s'affichera aussi sur la page de ce compte). Pour les kinds "article", "creative" et "design", ajoute aussi "brief": "le cahier des charges en 2 à 5 phrases (mot-clé et langue pour un article ; format, accroche, texte à l'écran, légende et prompt d'image pour un visuel ; zones du site, couleurs, textes et dates de mise en ligne et de retrait pour un habillage)".`;
 
 // ---------- Livrables (article rédigé, brief créatif, maquette d'habillage) ----------
 export async function migrateExperts() {
@@ -229,6 +236,18 @@ export async function migrateExperts() {
       created_at TIMESTAMPTZ DEFAULT NOW()
     )`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_agent_deliverables ON agent_deliverables(agent_id, created_at DESC)`);
+  // constats de chaque expert pour chaque compte (repris par l'agent du compte)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS expert_findings (
+      id SERIAL PRIMARY KEY,
+      agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+      customer_id INTEGER REFERENCES customers(id) ON DELETE CASCADE,
+      priority VARCHAR(10) DEFAULT 'moyenne',
+      findings JSONB DEFAULT '[]'::jsonb,
+      next_step TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_expert_findings ON expert_findings(customer_id, agent_id, created_at DESC)`);
   // nouveaux types d'agents (experts)
   await pool.query(`ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_type_check`);
   await pool.query(`ALTER TABLE agents ADD CONSTRAINT agents_type_check CHECK (type IN ('secretary', 'client', 'accounting', 'marketing', 'design', 'ads', 'seo', 'social'))`);
@@ -299,4 +318,56 @@ export async function startDeliverable(agentId: number, customerId: number | nul
     throw e;
   });
   return { placeholder: ph, done };
+}
+
+
+// ---------- Travail des experts pour un compte (lu par l'agent du compte et affiché sur sa page) ----------
+export async function expertWorkFor(customerId: number) {
+  const [findings, queue, posts, deliverables, adsReport] = await Promise.all([
+    pool.query(`
+      SELECT DISTINCT ON (f.agent_id) f.agent_id, a.name AS expert, a.type, a.color, f.priority, f.findings, f.next_step, f.created_at
+      FROM expert_findings f JOIN agents a ON a.id = f.agent_id
+      WHERE f.customer_id = $1 AND f.created_at > NOW() - INTERVAL '10 days'
+      ORDER BY f.agent_id, f.created_at DESC`, [customerId]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`
+      SELECT q.id, q.title, q.detail, q.kind, q.status, q.payload, q.created_at, a.name AS agent_name, a.color AS agent_color, a.type AS agent_type
+      FROM agent_queue_items q JOIN agents a ON a.id = q.agent_id
+      WHERE q.customer_id = $1 AND a.type = ANY($2) AND (q.status = 'pending' OR q.decided_at > NOW() - INTERVAL '14 days')
+      ORDER BY (q.status = 'pending') DESC, q.created_at DESC LIMIT 30`, [customerId, EXPERT_TYPES]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`
+      SELECT id, platform, format, scheduled_at, LEFT(caption, 140) AS caption, status FROM social_posts
+      WHERE customer_id = $1 AND status <> 'rejected' AND (scheduled_at IS NULL OR scheduled_at > NOW() - INTERVAL '7 days')
+      ORDER BY scheduled_at NULLS LAST LIMIT 12`, [customerId]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`
+      SELECT d.id, d.kind, d.title, d.status, d.created_at, a.name AS agent_name FROM agent_deliverables d JOIN agents a ON a.id = d.agent_id
+      WHERE d.customer_id = $1 ORDER BY d.created_at DESC LIMIT 10`, [customerId]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`
+      SELECT r.metrics FROM agent_reports r JOIN agents a ON a.id = r.agent_id WHERE a.type = 'ads' ORDER BY r.created_at DESC LIMIT 1`).catch(() => ({ rows: [] as any[] })),
+  ]);
+  const name = (await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId])).rows[0]?.name;
+  const ads = (adsReport.rows[0]?.metrics?.comptes || []).find((c: any) => c.compte === name) || null;
+  const order: Record<string, number> = { ads: 1, seo: 2, design: 3, social: 4 };
+  return {
+    findings: findings.rows.sort((a: any, b: any) => (order[a.type] || 9) - (order[b.type] || 9)),
+    queue: queue.rows,
+    posts: posts.rows,
+    deliverables: deliverables.rows,
+    ads,
+  };
+}
+
+// Enregistre les constats « par compte » d'un expert
+export async function saveFindings(agentId: number, list: any[], findAccount: (n: any) => Promise<number | null>) {
+  let n = 0;
+  for (const f of (Array.isArray(list) ? list : []).slice(0, 40)) {
+    const cid = await findAccount(f?.account);
+    if (!cid) continue;
+    const priority = ['haute', 'moyenne', 'basse', 'ok'].includes(f.priority) ? f.priority : 'moyenne';
+    const findings = Array.isArray(f.findings) ? f.findings.map(String).slice(0, 6) : [];
+    await pool.query(`INSERT INTO expert_findings (agent_id, customer_id, priority, findings, next_step) VALUES ($1,$2,$3,$4,$5)`,
+      [agentId, cid, priority, JSON.stringify(findings), f.next ? String(f.next).slice(0, 500) : null]);
+    n++;
+  }
+  await pool.query(`DELETE FROM expert_findings WHERE created_at < NOW() - INTERVAL '60 days'`).catch(() => {});
+  return n;
 }

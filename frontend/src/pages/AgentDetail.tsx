@@ -4,7 +4,7 @@ import axios from '../utils/api';
 import { ArrowLeft, Loader2, RefreshCw, Send, Save, Paperclip, Volume2, Square, FileDown, X } from 'lucide-react';
 import Robot from '../components/agents/Robot';
 import QueueItem from '../components/agents/QueueItem';
-import { AdsExpertTable, SeoExpertTable, MemosPanel, DeliverablesPanel, SocialShortcut } from '../components/agents/ExpertPanels';
+import { AdsExpertTable, SeoExpertTable, MemosPanel, DeliverablesPanel, SocialShortcut, ClientWorkboard } from '../components/agents/ExpertPanels';
 import ServicePicker from '../components/ServicePicker';
 import { profileFor, speakSequence, stopSpeaking, voiceAvailable } from '../utils/voice';
 import { printReport } from '../utils/printReport';
@@ -103,29 +103,6 @@ function Accounting() {
   );
 }
 
-// ---------- Publicité d'un client ----------
-function AdsBlock({ metrics }: { metrics: any }) {
-  const entries = Object.entries(metrics || {}) as [string, any][];
-  if (!entries.length) return <p className="text-sm text-gray-400">Pas encore de données publicitaires. Renseigne les comptes Meta / Google Ads ci-dessous puis relance l'agent.</p>;
-  return (
-    <div className="flex flex-wrap gap-3">
-      {entries.map(([k, m]) => (
-        <div key={k} className="flex-1 min-w-[180px] rounded-2xl bg-gray-50 dark:bg-surface-700/60 p-3 text-sm">
-          <div className="text-xs font-bold text-gray-500">{({ meta_7_jours: 'Meta · 7 jours', meta_hier: 'Meta · hier', google_7_jours: 'Google Ads · 7 jours', google_hier: 'Google Ads · hier' } as Record<string, string>)[k] || k}</div>
-          {m.error ? <div className="text-xs text-red-500 mt-1">{m.error}</div> : (
-            <div className="mt-1 space-y-0.5 text-gray-800 dark:text-gray-200">
-              <div><b>{m.leads ?? 0}</b> leads · <b>{m.clicks ?? 0}</b> clics</div>
-              <div>Dépense : <b>{money(m.spend, m.currency || 'ILS')}</b></div>
-              {m.costPerLead ? <div>Coût par lead : <b>{money(m.costPerLead, m.currency || 'ILS')}</b></div> : null}
-              {m.purchases ? <div><b>{m.purchases}</b> achat{m.purchases > 1 ? 's' : ''}{m.purchaseValue ? <> · {money(m.purchaseValue, m.currency || 'ILS')}</> : null}{m.roas ? <> · ROAS <b>{m.roas}</b></> : null}</div> : null}
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export default function AgentDetail() {
   const { id } = useParams();
   const [data, setData] = useState<any>(null);
@@ -163,9 +140,6 @@ export default function AgentDetail() {
   // ce que Weboost gère pour ce client (vide = pas encore renseigné : on montre tout)
   const svc: string[] = Array.isArray(a.services) ? a.services : [];
   const known = svc.length > 0;
-  const showMeta = !known || svc.includes('Publicité Meta');
-  const showGoogle = !known || svc.includes('Publicité Google');
-  const showAds = showMeta || showGoogle;
   const showSites = !known || svc.includes('Site web') || svc.includes('SEO');
 
   const rerun = async () => {
@@ -299,12 +273,7 @@ export default function AgentDetail() {
                   Les services gérés pour ce client ne sont pas encore cochés : l'agent parle de tout. Coche-les dans « Réglages » pour qu'il ne te parle que de ce que tu gères.
                 </div>
               )}
-              {showAds && (
-              <section className={card + ' space-y-3'}>
-                <div className={label}>PUBLICITÉ</div>
-                <AdsBlock metrics={last?.metrics?.publicite} />
-              </section>
-              )}
+              <ClientWorkboard work={data.work} services={svc} internal={a.role === 'Projet à moi'} QueueItemC={QueueItem} onChanged={load} />
               {showSites && (
               <section className={card + ' space-y-3'}>
                 <div className={label}>SITES</div>

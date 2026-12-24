@@ -310,3 +310,92 @@ export function SocialShortcut() {
     </Link>
   );
 }
+
+// ---------- Page d'un agent client : le travail des experts pour ce compte ----------
+const EXPERT_META: Record<string, { name: string; role: string; color: string; services: string[] }> = {
+  ads: { name: 'Adam', role: 'Pubs', color: '#38bdf8', services: ['Publicité Meta', 'Publicité Google'] },
+  seo: { name: 'Sofia', role: 'SEO', color: '#34d399', services: ['SEO', 'Site web'] },
+  design: { name: 'Léa', role: 'UI/UX & créa', color: '#e879f9', services: ['Site web', 'Réseaux sociaux', 'Vidéo / contenu'] },
+  social: { name: 'Tal', role: 'Réseaux sociaux', color: '#fb7185', services: ['Réseaux sociaux', 'Vidéo / contenu'] },
+};
+const PRIO: Record<string, [string, string]> = {
+  haute: ['Priorité haute', 'bg-red-500/15 text-red-600 dark:text-red-400'],
+  moyenne: ['À faire', 'bg-amber-400/15 text-amber-700 dark:text-amber-300'],
+  basse: ['Plus tard', 'bg-gray-500/10 text-gray-500'],
+  ok: ['Tout va bien', 'bg-green-500/15 text-green-700 dark:text-green-400'],
+};
+
+export function ClientWorkboard({ work, services, internal, QueueItemC, onChanged }: { work: any; services: string[]; internal: boolean; QueueItemC: any; onChanged: () => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  if (!work) return null;
+  const known = services.length > 0;
+  const types = (['ads', 'seo', 'design', 'social'] as const).filter((t) =>
+    work.findings.some((f: any) => f.type === t) || work.queue.some((q: any) => q.agent_type === t) ||
+    (t === 'design' && internal) || (t === 'social' && (internal || services.includes('Réseaux sociaux'))) ||
+    (known ? EXPERT_META[t].services.some((x) => services.includes(x)) : t !== 'social'));
+  const pendingTotal = work.queue.filter((q: any) => q.status === 'pending').length;
+
+  return (
+    <section className={card + ' space-y-4'}>
+      <div className="flex items-center justify-between gap-3">
+        <div className={label}>TRAVAIL DES EXPERTS POUR CE COMPTE</div>
+        {pendingTotal > 0 && <span className="text-xs font-bold rounded-full px-2.5 py-1 bg-amber-400/15 text-amber-700 dark:text-amber-300">{pendingTotal} à valider</span>}
+      </div>
+      {work.ads && !work.ads.erreur && (
+        <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-2xl bg-sky-500/[0.06] px-4 py-3 text-sm">
+          <span className="text-gray-500">Pub 7 jours :</span>
+          <span><b>{money(work.ads.depense, work.ads.devise)}</b> dépensés</span>
+          <span><b>{work.ads.leads ?? 0}</b> leads</span>
+          {work.ads.cpl ? <span>coût par lead <b>{money(work.ads.cpl, work.ads.devise)}</b></span> : null}
+          {work.ads.evolution_cpl != null && <span className={work.ads.evolution_cpl > 10 ? 'text-red-500 font-semibold' : work.ads.evolution_cpl < -10 ? 'text-green-600 dark:text-green-400 font-semibold' : 'text-gray-500'}>{work.ads.evolution_cpl > 0 ? '+' : ''}{work.ads.evolution_cpl} % vs semaine d'avant</span>}
+        </div>
+      )}
+      {types.length === 0 && <p className="text-sm text-gray-400">Aucun expert concerné par les services cochés.</p>}
+      <div className="grid gap-3 lg:grid-cols-2">
+        {types.map((t) => {
+          const m = EXPERT_META[t];
+          const f = work.findings.find((x: any) => x.type === t);
+          const actions = work.queue.filter((q: any) => q.agent_type === t && q.status === 'pending');
+          const done = work.queue.filter((q: any) => q.agent_type === t && q.status !== 'pending').length;
+          const prio = f ? PRIO[f.priority] || PRIO.moyenne : null;
+          return (
+            <div key={t} className="rounded-2xl border p-3.5 space-y-2.5" style={{ borderColor: `${m.color}40` }}>
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: m.color }} />
+                <span className="text-sm font-bold" style={{ color: m.color }}>{m.name}</span>
+                <span className="text-xs text-gray-500">{m.role}</span>
+                {prio && <span className={`ml-auto text-[11px] font-bold rounded-full px-2 py-0.5 ${prio[1]}`}>{prio[0]}</span>}
+              </div>
+              {f ? (
+                <>
+                  <ul className="space-y-1">{(f.findings || []).map((x: string, i: number) => <li key={i} className="text-sm text-gray-700 dark:text-gray-300 flex gap-2" dir="auto"><span style={{ color: m.color }}>•</span>{x}</li>)}</ul>
+                  {f.next_step && <p className="text-sm text-gray-900 dark:text-gray-100" dir="auto"><b>Prochaine étape :</b> {f.next_step}</p>}
+                  <p className="text-[11px] text-gray-400">Analyse du {new Date(f.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}{done ? ` · ${done} action(s) déjà traitée(s)` : ''}</p>
+                </>
+              ) : <p className="text-sm text-gray-400">{m.name} n'a pas encore analysé ce compte : il le fera au prochain point.</p>}
+              {actions.map((q: any) => <QueueItemC key={q.id} item={q} onDone={onChanged} />)}
+              {t === 'social' && work.posts.length > 0 && (
+                <div className="space-y-1">
+                  {work.posts.slice(0, 4).map((p: any) => (
+                    <div key={p.id} className="text-xs text-gray-600 dark:text-gray-300 flex gap-2">
+                      <span className="text-gray-400 shrink-0 w-20">{p.scheduled_at ? new Date(p.scheduled_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : 'sans date'}</span>
+                      <span className="capitalize shrink-0">{p.platform}</span>
+                      <span className="truncate" dir="auto">{p.caption}</span>
+                    </div>
+                  ))}
+                  <Link to="/social" className="text-xs font-semibold text-rose-500 hover:underline inline-flex items-center gap-1">Ouvrir le calendrier <ArrowRight size={12} /></Link>
+                </div>
+              )}
+              {(t === 'seo' || t === 'design') && work.deliverables.filter((d: any) => d.agent_name === m.name).slice(0, 3).map((d: any) => (
+                <button key={d.id} onClick={() => setOpen(d.id)} className="w-full text-left text-xs flex items-center gap-2 rounded-lg px-2 py-1.5 bg-gray-50 dark:bg-white/[0.03] hover:bg-gray-100 dark:hover:bg-white/[0.06]">
+                  <FileText size={13} className="text-gray-400" /><span className="truncate flex-1" dir="auto">{d.title}</span><span className="text-gray-400">{d.status === 'generating' ? 'en cours…' : d.status === 'done' ? 'utilisé' : 'prêt'}</span>
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {open && <DeliverableViewer id={open} onClose={() => setOpen(null)} onChanged={onChanged} />}
+    </section>
+  );
+}

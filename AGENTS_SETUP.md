@@ -100,6 +100,14 @@ Résumé envoyé sur Telegram, détail dans le menu « Check du matin ».
 L'analyse horaire (liens, SSL, serveur) ne rappelle plus PageSpeed qu'une fois par 20 h : la note se met à jour toute seule,
 sans épuiser le quota. Le bouton « Analyser » d'un projet force toujours une mesure complète.
 
+## Qui fait quoi
+
+- **Experts (Adam, Sofia, Léa, Tal)** : ils font l'analyse détaillée de TOUS les comptes dans leur domaine (pub, SEO, design, réseaux). Chaque matin ils passent en premier et laissent, pour chaque compte, leurs constats, une priorité et la prochaine étape (`expert_findings`).
+- **Agent de chaque client = chef de projet du compte** : il ne refait pas l'analyse. Il rassemble le travail des experts pour son compte, suit le site, les tickets, la facturation, et prépare les messages au client. Sa page montre « Travail des experts pour ce compte » : constats, priorités, actions à valider, publications prévues, livrables.
+- **Max** : la stratégie de Weboost elle-même et les ventes additionnelles. **Ezra** : la compta. **Noa** : la synthèse et le plan du jour.
+- Les consignes écrites sur l'agent d'un client (ex. « CPL max 25 € ») sont lues par tous les experts quand ils travaillent sur ce compte.
+- Ordre du point du matin : experts → chefs de projet → Ezra → Max → Noa.
+
 ## Pôle experts (Léa, Adam, Sofia, Tal) et travail d'équipe
 
 | Agent | Rôle | Données |

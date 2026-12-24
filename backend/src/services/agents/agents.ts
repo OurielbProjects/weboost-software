@@ -4,8 +4,8 @@ import { askClaude, extractJson, isClaudeConfigured, ChatTurn } from '../ai/clau
 import { isSumitConfigured, listSumitDocuments, summarizeDocuments } from '../connectors/sumit';
 import { isMetaConfigured, getMetaMetrics, isGoogleAdsConfigured, getGoogleAdsMetrics } from '../connectors/ads';
 import {
-  EXPERTS, EXPERT_TYPES, EXPERT_ROLES, EXPERT_OUTPUT_EXTRA, SOCIAL_OUTPUT_EXTRA,
-  adsContext, seoContext, designContext, socialContext, teamMessagesFor,
+  EXPERTS, EXPERT_TYPES, EXPERT_ROLES, EXPERT_OUTPUT_EXTRA, EXPERT_OUTPUT_KINDS, SOCIAL_OUTPUT_EXTRA,
+  adsContext, seoContext, designContext, socialContext, teamMessagesFor, expertWorkFor, saveFindings,
 } from './experts';
 import { insertProposedPosts } from '../social';
 
@@ -29,7 +29,10 @@ Tu écris en français, en tutoyant Ouriel, avec des phrases courtes et concrèt
 Tu n'inventes jamais un chiffre : si une donnée manque, tu le dis. Tu ne fais aucune action toi-même :
 tu proposes des actions qu'Ouriel validera ou refusera.`;
 
-const TEAM = `L'équipe : Noa (secrétaire, cheffe d'équipe), Ezra (compta), Max (conseil marketing de Weboost), Léa (UI/UX & créa), Adam (pubs SEA), Sofia (SEO & rédaction), Tal (réseaux sociaux), et un agent par compte client.`;
+const TEAM = `L'équipe : Noa (secrétaire, cheffe d'équipe), Ezra (compta), Max (stratégie et croissance de Weboost elle-même), les experts qui font l'analyse détaillée de tous les comptes — Léa (UI/UX & créa), Adam (pubs SEA), Sofia (SEO & rédaction), Tal (réseaux sociaux) — et un chef de projet par compte (agent client) qui rassemble le travail des experts pour son compte et gère la relation.`;
+
+const CLIENT_OUTPUT_EXTRA = `
+Tes actions concernent la relation avec le compte : message au client (compte rendu, bonne nouvelle, demande d'accès ou de validation, relance de facture), tâche de suivi, rendez-vous à prendre. Ne recopie pas les actions déjà proposées par les experts (listées dans travail_des_experts.actions_proposees) : Ouriel les voit déjà sur ta page. Si le client demande quelque chose qui relève d'un expert, transmets-le-lui par un memo.`;
 
 function outputFor(agent: any) {
   const expert = EXPERT_TYPES.includes(agent.type);
@@ -48,7 +51,7 @@ function outputFor(agent: any) {
 ${TEAM}
 Les "memos" servent à travailler ensemble : transmets à un collègue ce qui le concerne (ex. Adam signale à Léa une créa usée, Sofia demande à Tal de relayer un article, Léa prévient Sofia d'un nouveau visuel d'accueil). 0 à 3 memos, seulement s'ils sont utiles ; tiens compte de ceux que tu as reçus (messages_de_l_equipe).
 Maximum ${expert ? 6 : 4} actions, seulement si elles sont utiles. Reste bref : constats et actions en une ligne chacun. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.
-${expert ? EXPERT_OUTPUT_EXTRA : ''}${agent.type === 'social' ? '\n' + SOCIAL_OUTPUT_EXTRA : ''}`;
+${expert ? EXPERT_OUTPUT_EXTRA + EXPERT_OUTPUT_KINDS : ''}${agent.type === 'social' ? '\n' + SOCIAL_OUTPUT_EXTRA : ''}${agent.type === 'client' ? CLIENT_OUTPUT_EXTRA : ''}`;
 }
 
 // ---------- Création / synchronisation des agents ----------
@@ -66,7 +69,7 @@ export async function ensureAgents() {
     await pool.query(
       `INSERT INTO agents (slug, name, role, type, customer_id, color, position) VALUES ($1,$2,$6,'client',$3,$4,$5)
        ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, customer_id = EXCLUDED.customer_id, role = EXCLUDED.role`,
-      [`client-${c.id}`, c.name, c.id, PALETTE[c.id % PALETTE.length], 10 + c.id, c.account_type === 'internal' ? 'Projet à moi' : 'Agent client']
+      [`client-${c.id}`, c.name, c.id, PALETTE[c.id % PALETTE.length], 10 + c.id, c.account_type === 'internal' ? 'Projet à moi' : 'Chef de projet client']
     );
   }
   await pool.query(
@@ -114,15 +117,8 @@ export async function clientContext(customerId: number) {
       FROM projects p WHERE p.customer_id = $1`, [customerId]).catch(() => ({ rows: [] })),
   ]);
 
-  const ads: any = {};
-  if (metaOn && fields.meta_ad_account_id && isMetaConfigured()) {
-    ads.meta_7_jours = await getMetaMetrics(fields.meta_ad_account_id, 'last_7d');
-    ads.meta_hier = await getMetaMetrics(fields.meta_ad_account_id, 'yesterday');
-  }
-  if (googleOn && fields.google_ads_customer_id && isGoogleAdsConfigured()) {
-    ads.google_7_jours = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'LAST_7_DAYS');
-    ads.google_hier = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'YESTERDAY');
-  }
+  // L'analyse détaillée (pubs, SEO, design, réseaux) est faite par les experts : on reprend leur travail
+  const work = await expertWorkFor(customerId);
 
   const extras = Array.isArray(c.extra_services) ? c.extra_services : [];
   return {
@@ -145,7 +141,13 @@ export async function clientContext(customerId: number) {
     surveillance_temps_reel: !siteOn ? undefined : monitor.rows,
     tickets_ouverts: tickets.rows,
     factures_impayees_locales: invoices.rows,
-    publicite: ads,
+    travail_des_experts: {
+      constats: work.findings.map((f: any) => ({ expert: f.expert, priorite: f.priority, constats: f.findings, prochaine_etape: f.next_step, date: f.created_at })),
+      actions_proposees: work.queue.filter((q: any) => q.status === 'pending').map((q: any) => `${q.agent_name} : ${q.title}`),
+      publications_prevues: work.posts.map((p: any) => `${p.platform} ${p.scheduled_at ? new Date(p.scheduled_at).toLocaleDateString('fr-FR') : 'sans date'} (${p.status}) : ${p.caption}`),
+      livrables: work.deliverables.map((d: any) => `${d.agent_name} : ${d.title} (${d.status})`),
+      resume_pub_7j: work.ads || undefined,
+    },
     connexions: {
       meta: !metaOn ? 'non géré par Weboost' : fields.meta_ad_account_id ? (isMetaConfigured() ? 'connecté' : 'compte renseigné, token Meta manquant') : 'pas de compte Meta renseigné',
       google_ads: !googleOn ? 'non géré par Weboost' : fields.google_ads_customer_id ? (isGoogleAdsConfigured() ? 'connecté' : 'compte renseigné, accès API manquant') : 'pas de compte Google Ads renseigné',
@@ -243,7 +245,7 @@ async function contextFor(agent: any): Promise<any> {
 
 function systemFor(agent: any, ctx?: any) {
   const role: Record<string, string> = {
-    client: `Tu es l'agent dédié au client « ${agent.name} ». Tu suis pour Ouriel les services que Weboost gère pour ce client (résultats, santé du site, etc. selon ce qui est géré), ses tickets et ses factures, et tu proposes les prochaines actions utiles.`,
+    client: `Tu es le chef de projet du client « ${agent.name} ». Tu ne refais pas l'analyse technique : les experts (Adam pour la pub, Sofia pour le SEO, Léa pour le design, Tal pour les réseaux) l'ont faite et tu la trouves dans travail_des_experts. Ton rôle : donner à Ouriel une vue claire de CE compte — ce qui va bien, ce qui doit être fait en priorité et par qui —, suivre la santé du site, les tickets, la facturation, et préparer les échanges avec le client.`,
     accounting: `Tu es Ezra, l'agent comptabilité. Tu fais le point sur qui a payé, qui n'a pas encore payé et qui est en retard, et tu prépares des relances polies (en hébreu pour les clients israéliens, en français pour les clients français).`,
     marketing: `Tu es Max, conseiller marketing d'Ouriel. À partir de l'activité des clients, tu proposes des idées concrètes pour Weboost (contenu, publicité, offres) et pour les clients (optimisations, ventes additionnelles).`,
     secretary: `Tu es Noa, la secrétaire et cheffe d'équipe. Tu fais le point général du matin : ce qui est urgent, ce qui attend sa validation, les tâches du jour. Tu rassembles ce que disent les experts (Léa, Adam, Sofia, Tal) et les agents clients en un plan clair et sans doublon : qui fait quoi, dans quel ordre. Tu commences par « Bonjour Ouriel ».`,
@@ -251,7 +253,7 @@ function systemFor(agent: any, ctx?: any) {
   };
   let scope = '';
   if (agent.type === 'client' && ctx?.type_de_compte?.startsWith('projet')) {
-    role.client = `Tu es l'agent du projet « ${agent.name} », qui appartient à Ouriel (ce n'est pas un client). Tu suis sa croissance : site, visibilité, publicité, réseaux, selon les services cochés, et tu proposes les prochaines actions utiles. Pas de facturation ni de relance pour ce compte.`;
+    role.client = `Tu es le chef de projet de « ${agent.name} », un projet qui appartient à Ouriel (ce n'est pas un client). Tu rassembles le travail des experts (pub, SEO, design, réseaux) pour ce projet, tu donnes les priorités et tu suis la santé du site. Pas de facturation ni de relance pour ce compte.`;
   }
   if (agent.type === 'client') {
     const sv = ctx?.services_geres_par_weboost;
@@ -260,7 +262,7 @@ function systemFor(agent: any, ctx?: any) {
       : `\nLes services gérés pour ce client ne sont pas encore renseignés : base-toi sur les données disponibles et ajoute une action de type "task" : « Cocher les services gérés pour ${agent.name} dans sa fiche client ».\n`;
   }
   if (agent.type === 'marketing') {
-    scope = `\nChaque point client indique les services que Weboost gère pour lui (services_geres). Tu peux suggérer à Ouriel des services complémentaires à proposer quand c'est pertinent.\n`;
+    scope = `\nTu t'occupes de Weboost elle-même (offres, prix, positionnement, contenu de l'agence, site weboost-il.com) et des ventes additionnelles : chaque point client indique les services que Weboost gère pour lui (services_geres) ; repère les clients à qui proposer un service en plus. L'analyse de chaque compte est faite par les experts : ne la refais pas.\n`;
   }
   return `${STYLE}\n\n${role[agent.type]}\n${scope}${agent.instructions ? `\nConsignes d'Ouriel pour toi : ${agent.instructions}\n` : ''}`;
 }
@@ -272,9 +274,8 @@ function fallbackReport(agent: any, ctx: any) {
     for (const s of Array.isArray(ctx.sites) ? ctx.sites : []) highlights.push(`Site ${s.domaine} : santé ${s.score_sante}/100${s.alertes?.length ? `, ${s.alertes.length} alerte(s)` : ''}`);
     if (ctx.tickets_ouverts?.length) highlights.push(`${ctx.tickets_ouverts.length} ticket(s) ouvert(s)`);
     if (ctx.factures_impayees_locales?.length) highlights.push(`${ctx.factures_impayees_locales.length} facture(s) impayée(s)`);
-    for (const k of Object.keys(ctx.publicite || {})) {
-      const m = ctx.publicite[k];
-      if (!m.error) highlights.push(`${k.replace(/_/g, ' ')} : ${m.leads} leads, ${m.spend} ${m.currency || ''} dépensés`);
+    for (const f of ctx.travail_des_experts?.constats || []) {
+      if (f.priorite !== 'ok' && f.constats?.[0]) highlights.push(`${f.expert} : ${f.constats[0]}`);
     }
   }
   if (agent.type === 'accounting' && ctx) {
@@ -338,7 +339,7 @@ export async function runAgent(agentId: number, opts: { manual?: boolean } = {})
 
   // métriques gardées pour l'affichage (pubs, factures)
   const metrics: any = {};
-  if (agent.type === 'client' && ctx) metrics.publicite = (ctx as any).publicite;
+  if (agent.type === 'client' && ctx) metrics.resume_pub = (ctx as any).travail_des_experts?.resume_pub_7j || null;
   if (agent.type === 'ads' && ctx) {
     metrics.comptes = (ctx.comptes_publicitaires || []).map((c: any) => ({
       compte: c.compte, devise: c.meta?.devise, depense: c.meta?.semaine?.spend, leads: c.meta?.semaine?.leads, cpl: c.meta?.semaine?.cpl,
@@ -371,6 +372,11 @@ export async function runAgent(agentId: number, opts: { manual?: boolean } = {})
     if (toId === agent.id) continue;
     await pool.query(`INSERT INTO agent_memos (from_agent_id, to_agent_id, customer_id, message) VALUES ($1,$2,$3,$4)`,
       [agent.id, toId, (await findAccount(m.account)) || agent.customer_id || null, String(m.message).slice(0, 1500)]).catch(() => {});
+  }
+
+  // Constats des experts compte par compte → repris par chaque agent client
+  if (EXPERT_TYPES.includes(agent.type) && Array.isArray(report.par_compte)) {
+    await saveFindings(agent.id, report.par_compte, findAccount);
   }
 
   // Publications proposées par Tal → calendrier
@@ -410,7 +416,7 @@ export async function runMorningBriefing(trigger: 'manual' | 'cron' = 'manual') 
     await ensureAgents();
     const order = await pool.query(
       `SELECT id, name, type FROM agents WHERE enabled = true
-       ORDER BY CASE type WHEN 'client' THEN 1 WHEN 'accounting' THEN 2 WHEN 'ads' THEN 3 WHEN 'seo' THEN 3 WHEN 'design' THEN 4 WHEN 'social' THEN 5 WHEN 'marketing' THEN 6 ELSE 7 END, position`
+       ORDER BY CASE type WHEN 'ads' THEN 1 WHEN 'seo' THEN 2 WHEN 'design' THEN 3 WHEN 'social' THEN 4 WHEN 'client' THEN 5 WHEN 'accounting' THEN 6 WHEN 'marketing' THEN 7 ELSE 8 END, position`
     );
     for (const a of order.rows) {
       try { await runAgent(a.id); }
@@ -425,7 +431,7 @@ export async function runMorningBriefing(trigger: 'manual' | 'cron' = 'manual') 
   return { runId, errors };
 }
 
-// ---------- Réunion d'équipe : experts + Max, puis synthèse de Noa ----------
+// ---------- Réunion d'équipe : experts, puis chefs de projet des comptes, Max, et synthèse de Noa ----------
 export async function runTeamMeeting() {
   if (running) return { alreadyRunning: true };
   running = true;
@@ -435,8 +441,8 @@ export async function runTeamMeeting() {
     await ensureAgents();
     const order = await pool.query(
       `SELECT id, name FROM agents WHERE enabled = true AND type = ANY($1)
-       ORDER BY CASE type WHEN 'ads' THEN 1 WHEN 'seo' THEN 2 WHEN 'design' THEN 3 WHEN 'social' THEN 4 WHEN 'marketing' THEN 5 ELSE 6 END`,
-      [[...EXPERT_TYPES, 'marketing', 'secretary']]
+       ORDER BY CASE type WHEN 'ads' THEN 1 WHEN 'seo' THEN 2 WHEN 'design' THEN 3 WHEN 'social' THEN 4 WHEN 'client' THEN 5 WHEN 'marketing' THEN 6 ELSE 7 END, position`,
+      [[...EXPERT_TYPES, 'client', 'marketing', 'secretary']]
     );
     for (const a of order.rows) {
       try { await runAgent(a.id); } catch (e: any) { errors.push(`${a.name}: ${e.response?.data?.error?.message || e.message}`); }
