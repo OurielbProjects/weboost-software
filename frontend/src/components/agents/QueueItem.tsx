@@ -6,12 +6,15 @@ export interface QueueEntry {
   id: number;
   title: string;
   detail?: string;
-  kind: 'task' | 'message' | 'info';
+  kind: 'task' | 'message' | 'info' | 'article' | 'creative' | 'design';
   status: 'pending' | 'approved' | 'rejected';
-  payload?: { message?: string | null };
+  payload?: { message?: string | null; brief?: string | null; account?: string | null };
   agent_name?: string;
   agent_color?: string;
 }
+
+const KIND: Record<string, string> = { task: 'Tâche', message: 'Message', info: 'Info', article: 'Article', creative: 'Visuel', design: 'Habillage site' };
+const PRODUCES: Record<string, string> = { article: 'Sofia rédige l’article', creative: 'Léa prépare le dossier créatif', design: 'Léa prépare la proposition' };
 
 // Une action proposée par un agent : Valider / Refuser. Rien ne part sans ce clic.
 export default function QueueItem({ item, onDone }: { item: QueueEntry; onDone?: () => void }) {
@@ -43,11 +46,14 @@ export default function QueueItem({ item, onDone }: { item: QueueEntry; onDone?:
         <div className="flex items-center gap-2 text-[11px] font-bold" style={{ color: item.agent_color || '#22d3ee' }}>
           <span className="w-2 h-2 rounded-full" style={{ background: item.agent_color || '#22d3ee' }} />
           {item.agent_name}
-          <span className="ml-auto font-medium text-gray-400">{item.kind === 'task' ? 'Tâche' : item.kind === 'message' ? 'Message' : 'Info'}</span>
+          <span className="ml-auto font-medium text-gray-400">{KIND[item.kind] || 'Info'}{item.payload?.account ? ` · ${item.payload.account}` : ''}</span>
         </div>
       )}
       <div className="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100 leading-snug">{item.title}</div>
       {item.detail && <div className="mt-1 text-xs text-gray-500 dark:text-gray-400 leading-snug">{item.detail}</div>}
+      {item.payload?.brief && state === 'pending' && (
+        <div className="mt-2 text-xs rounded-xl bg-violet-500/[0.07] p-2 text-gray-700 dark:text-gray-300 whitespace-pre-line" dir="auto">{item.payload.brief}</div>
+      )}
       {item.kind === 'message' && message && state === 'pending' && (
         <div className="mt-2 text-xs rounded-xl bg-gray-50 dark:bg-surface-800 p-2 text-gray-700 dark:text-gray-300 whitespace-pre-line" dir="auto">{message}</div>
       )}
@@ -63,7 +69,11 @@ export default function QueueItem({ item, onDone }: { item: QueueEntry; onDone?:
         </div>
       ) : (
         <div className={`mt-2 text-xs font-bold ${state === 'approved' ? 'text-green-600 dark:text-green-400' : 'text-gray-400'}`}>
-          {state === 'approved' ? (item.kind === 'task' ? '✓ Validé, ajouté à ta CheckList' : '✓ Validé') : '✕ Refusé'}
+          {state === 'approved'
+            ? item.kind === 'task' ? '✓ Validé, ajouté à ta CheckList'
+              : PRODUCES[item.kind] ? `✓ Validé : ${PRODUCES[item.kind]} (1 à 2 min), à retrouver dans « Livrables »`
+              : '✓ Validé'
+            : '✕ Refusé'}
         </div>
       )}
 

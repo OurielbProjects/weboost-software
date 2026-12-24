@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef } from 'react';
 export interface SceneAgent {
   id: number;
   name: string;
-  type: 'secretary' | 'client' | 'accounting' | 'marketing';
+  type: 'secretary' | 'client' | 'accounting' | 'marketing' | 'design' | 'ads' | 'seo' | 'social';
   color: string;
   pending_count: number;
 }
@@ -195,6 +195,13 @@ export default function OfficeScene({ agents, selectedId, running, speech, onSel
           return [out, ...ringPath(s.a, s.a + rand(-0.8, 0.8)).slice(1)];
         },
       });
+    });
+    // vue 2D de secours : les experts travaillent près de l'accueil
+    ['design', 'ads', 'seo', 'social'].forEach((t, i) => {
+      const a = agents.find((x) => x.type === t);
+      if (!a) return;
+      const home = { x: 140 + i * 48, y: 462 };
+      map.set(a.id, { home, plan: () => [{ x: home.x, y: 470 }, { x: rand(130, 300), y: rand(445, 480) }] });
     });
     for (const a of agents) {
       if (a.type === 'secretary') {

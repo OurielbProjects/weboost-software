@@ -99,3 +99,33 @@ Résumé envoyé sur Telegram, détail dans le menu « Check du matin ».
 
 L'analyse horaire (liens, SSL, serveur) ne rappelle plus PageSpeed qu'une fois par 20 h : la note se met à jour toute seule,
 sans épuiser le quota. Le bouton « Analyser » d'un projet force toujours une mesure complète.
+
+## Pôle experts (Léa, Adam, Sofia, Tal) et travail d'équipe
+
+| Agent | Rôle | Données |
+|---|---|---|
+| Léa | UI/UX & créa | captures du check du matin (le lundi), calendrier des fêtes (juives, israéliennes, françaises), services des comptes |
+| Adam | Pubs SEA | Meta : semaine vs semaine précédente, ensembles de publicités, publicités, jour par jour (+ Google Ads si branché) |
+| Sofia | SEO & rédaction | audit des pages (sitemap, titres, meta, H1/H2, textes alt, canonical, noindex…) refait tous les 3 jours + note SEO Google |
+| Tal | Réseaux sociaux | tendances (recherche web), calendrier existant, stats Instagram si la page est connectée |
+
+- Ils tournent avec le point du matin (après les agents clients, avant Max et Noa). Bouton « Réunion d'équipe » : experts + Max + synthèse de Noa.
+- Ils s'envoient des messages (table `agent_memos`), visibles dans « Fil de l'équipe » ; chacun lit ceux reçus avant son point.
+- Propositions « article », « visuel », « habillage » : une fois validées, le livrable complet est rédigé (page « Livrables ») et une tâche arrive dans la CheckList.
+- `AGENTS_WEB_SEARCH=0` coupe la recherche web de Tal (sinon 4 recherches max par point, facturées par Anthropic).
+- `DESIGN_SCREENSHOTS=daily` : Léa regarde les captures tous les jours (par défaut le lundi seulement, pour limiter les jetons).
+
+## Comptes « à moi » et facturation
+
+- Dans Customers : type de compte **Client** ou **À moi** (Weboost, ScanChat…). Les comptes à moi ne comptent pas dans le chiffre facturé.
+- Fiche client → carte **Facturation** : forfait mensuel, devise, extras (chaque mois ou une fois sur un mois donné). Total dans Customers et Statistiques ; Ezra compare avec SUMIT.
+
+## Publication automatique sur Facebook / Instagram
+
+1. Le jeton Meta du serveur doit avoir, en plus de `ads_read` : `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
+   `instagram_basic`, `instagram_content_publish`, `business_management`. Regénérer le jeton (Graph API Explorer, app « Weboost Software »)
+   avec ces permissions, l'échanger contre un jeton longue durée, puis remplacer `META_ACCESS_TOKEN` dans backend/.env et `pm2 restart all --update-env`.
+2. Page « Réseaux sociaux » → « Connexion des comptes » : coller l'ID de la page Facebook de chaque compte (l'Instagram pro relié est détecté).
+3. `PUBLIC_BASE_URL=https://software.weboost-il.com` (valeur par défaut) : adresse publique d'où Meta télécharge les visuels (`/api/public/social/…`).
+- Sans connexion (ou TikTok / LinkedIn), la publication validée arrive sur Telegram à l'heure prévue, prête à poster à la main.
+- Vérification toutes les 5 minutes ; rien n'est publié sans validation.

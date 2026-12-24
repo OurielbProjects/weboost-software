@@ -3,6 +3,11 @@ import { pool } from '../../database/connection';
 import { askClaude, extractJson, isClaudeConfigured, ChatTurn } from '../ai/claude';
 import { isSumitConfigured, listSumitDocuments, summarizeDocuments } from '../connectors/sumit';
 import { isMetaConfigured, getMetaMetrics, isGoogleAdsConfigured, getGoogleAdsMetrics } from '../connectors/ads';
+import {
+  EXPERTS, EXPERT_TYPES, EXPERT_ROLES, EXPERT_OUTPUT_EXTRA, SOCIAL_OUTPUT_EXTRA,
+  adsContext, seoContext, designContext, socialContext, teamMessagesFor,
+} from './experts';
+import { insertProposedPosts } from '../social';
 
 // ============================================================
 //  Plateforme d'agents Weboost
@@ -24,19 +29,31 @@ Tu écris en français, en tutoyant Ouriel, avec des phrases courtes et concrèt
 Tu n'inventes jamais un chiffre : si une donnée manque, tu le dis. Tu ne fais aucune action toi-même :
 tu proposes des actions qu'Ouriel validera ou refusera.`;
 
-const OUTPUT = `Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
+const TEAM = `L'équipe : Noa (secrétaire, cheffe d'équipe), Ezra (compta), Max (conseil marketing de Weboost), Léa (UI/UX & créa), Adam (pubs SEA), Sofia (SEO & rédaction), Tal (réseaux sociaux), et un agent par compte client.`;
+
+function outputFor(agent: any) {
+  const expert = EXPERT_TYPES.includes(agent.type);
+  const kinds = expert ? 'task | message | info | article | creative | design' : 'task | message | info';
+  return `Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
 {
   "summary": "ton point du matin en 2 à 4 phrases, comme si tu parlais à Ouriel",
-  "highlights": ["3 à 6 constats courts et chiffrés si possible"],
+  "highlights": ["3 à 8 constats courts et chiffrés si possible"],
   "actions": [
-    { "title": "action courte à valider (max 90 caractères)", "detail": "pourquoi, en une phrase", "kind": "task | message | info", "message": "si kind=message : le texte prêt à envoyer au client, dans sa langue" }
+    { "title": "action courte à valider (max 90 caractères)", "detail": "pourquoi, en une phrase", "kind": "${kinds}", "message": "si kind=message : le texte prêt à envoyer au client, dans sa langue" }
+  ],
+  "memos": [
+    { "to": "lea | adam | sofia | tal | max | noa | ezra | equipe", "account": "nom du compte concerné ou null", "message": "ce que tu veux transmettre à ce collègue (constat, demande, idée), en une ou deux phrases" }
   ]
 }
-Maximum 4 actions, seulement si elles sont utiles. Reste bref : constats et actions en une ligne chacun. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.`;
+${TEAM}
+Les "memos" servent à travailler ensemble : transmets à un collègue ce qui le concerne (ex. Adam signale à Léa une créa usée, Sofia demande à Tal de relayer un article, Léa prévient Sofia d'un nouveau visuel d'accueil). 0 à 3 memos, seulement s'ils sont utiles ; tiens compte de ceux que tu as reçus (messages_de_l_equipe).
+Maximum ${expert ? 6 : 4} actions, seulement si elles sont utiles. Reste bref : constats et actions en une ligne chacun. Une "task" devient une tâche dans la CheckList, un "message" est un message prêt à envoyer.
+${expert ? EXPERT_OUTPUT_EXTRA : ''}${agent.type === 'social' ? '\n' + SOCIAL_OUTPUT_EXTRA : ''}`;
+}
 
 // ---------- Création / synchronisation des agents ----------
 export async function ensureAgents() {
-  for (const f of FIXED) {
+  for (const f of [...FIXED, ...EXPERTS]) {
     await pool.query(
       `INSERT INTO agents (slug, name, role, type, color, position) VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (slug) DO NOTHING`,
@@ -44,12 +61,12 @@ export async function ensureAgents() {
     );
   }
   // un agent par client ; l'agent suit le statut du client (inactif = agent déconnecté, en « prison »)
-  const customers = await pool.query(`SELECT id, name FROM customers ORDER BY id`);
+  const customers = await pool.query(`SELECT id, name, COALESCE(account_type, 'client') AS account_type FROM customers ORDER BY id`);
   for (const c of customers.rows) {
     await pool.query(
-      `INSERT INTO agents (slug, name, role, type, customer_id, color, position) VALUES ($1,$2,'Agent client','client',$3,$4,$5)
-       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, customer_id = EXCLUDED.customer_id`,
-      [`client-${c.id}`, c.name, c.id, PALETTE[c.id % PALETTE.length], 10 + c.id]
+      `INSERT INTO agents (slug, name, role, type, customer_id, color, position) VALUES ($1,$2,$6,'client',$3,$4,$5)
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, customer_id = EXCLUDED.customer_id, role = EXCLUDED.role`,
+      [`client-${c.id}`, c.name, c.id, PALETTE[c.id % PALETTE.length], 10 + c.id, c.account_type === 'internal' ? 'Projet à moi' : 'Agent client']
     );
   }
   await pool.query(
@@ -107,7 +124,13 @@ export async function clientContext(customerId: number) {
     ads.google_hier = await getGoogleAdsMetrics(fields.google_ads_customer_id, 'YESTERDAY');
   }
 
+  const extras = Array.isArray(c.extra_services) ? c.extra_services : [];
   return {
+    type_de_compte: c.account_type === 'internal' ? "projet d'Ouriel (pas un client : pas de facturation ni de relance)" : 'client',
+    facturation_prevue: c.account_type === 'internal' ? undefined : {
+      forfait_mensuel: c.monthly_fee != null ? `${Number(c.monthly_fee)} ${c.billing_currency || 'ILS'}` : 'non renseigné',
+      extras: extras.map((e: any) => `${e.label} : ${e.amount} ${c.billing_currency || 'ILS'} ${e.recurring ? 'chaque mois' : `une fois (${e.month || '?'})`}`),
+    },
     client: {
       nom: c.name, email: c.email, telephone: c.phone, site: c.website_url,
       services: c.services, debut_collaboration: c.collaboration_start_date,
@@ -130,11 +153,23 @@ export async function clientContext(customerId: number) {
   };
 }
 
+async function expectedBilling() {
+  const r = await pool.query(`SELECT name, monthly_fee, billing_currency, extra_services FROM customers
+    WHERE COALESCE(is_active_client, true) AND COALESCE(account_type, 'client') = 'client'`).catch(() => ({ rows: [] as any[] }));
+  const month = new Date().toISOString().slice(0, 7);
+  return r.rows.map((c: any) => {
+    const ex = Array.isArray(c.extra_services) ? c.extra_services : [];
+    const extra = ex.filter((e: any) => e.recurring || e.month === month).reduce((s: number, e: any) => s + Number(e.amount || 0), 0);
+    return { client: c.name, forfait: c.monthly_fee != null ? Number(c.monthly_fee) : 'non renseigné', extras_ce_mois: extra, devise: c.billing_currency || 'ILS' };
+  });
+}
+
 async function accountingContext() {
   if (isSumitConfigured()) {
     const docs = await listSumitDocuments(120, true);
     const s = summarizeDocuments(docs);
     return {
+      facturation_attendue_ce_mois: await expectedBilling(),
       source: 'SUMIT',
       date_du_jour: new Date().toISOString().slice(0, 10),
       totaux_par_devise: s.totals,
@@ -148,7 +183,7 @@ async function accountingContext() {
     `SELECT c.name AS client, i.invoice_number, i.amount, i.currency, i.due_date, i.status
      FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.status IN ('unpaid','overdue') ORDER BY i.due_date`
   ).catch(() => ({ rows: [] }));
-  return { source: 'factures enregistrées dans le logiciel (SUMIT pas encore connecté)', impayees: local.rows };
+  return { source: 'factures enregistrées dans le logiciel (SUMIT pas encore connecté)', impayees: local.rows, facturation_attendue_ce_mois: await expectedBilling() };
 }
 
 async function latestReports(types: string[]) {
@@ -162,13 +197,23 @@ async function latestReports(types: string[]) {
   return r.rows;
 }
 
-async function contextFor(agent: any) {
-  if (agent.type === 'client') return clientContext(agent.customer_id);
-  if (agent.type === 'accounting') return accountingContext();
+async function contextFor(agent: any): Promise<any> {
+  if (agent.type === 'client') {
+    const ctx: any = await clientContext(agent.customer_id);
+    if (ctx) ctx.messages_de_l_equipe = await teamMessagesFor(agent.id, 10);
+    return ctx;
+  }
+  if (agent.type === 'accounting') return { ...(await accountingContext()), messages_de_l_equipe: await teamMessagesFor(agent.id, 10) };
+  if (agent.type === 'ads') return adsContext(agent);
+  if (agent.type === 'seo') return seoContext(agent);
+  if (agent.type === 'social') return socialContext(agent);
+  if (agent.type === 'design') return (await designContext(agent)).ctx;
   if (agent.type === 'marketing') {
     return {
       positionnement: 'Weboost : le marketing digital des francophones en Israël. Compte Instagram @weboost_il.',
       points_des_agents_clients: await latestReports(['client']),
+      points_des_experts: await latestReports(EXPERT_TYPES),
+      messages_de_l_equipe: await teamMessagesFor(agent.id),
     };
   }
   // secrétaire
@@ -184,7 +229,11 @@ async function contextFor(agent: any) {
   ]);
   return {
     date_du_jour: new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Jerusalem' }),
-    points_des_agents: await latestReports(['client', 'accounting', 'marketing']),
+    points_des_agents: await latestReports(['client', 'accounting', 'marketing', ...EXPERT_TYPES]),
+    echanges_de_l_equipe_24h: (await pool.query(`
+      SELECT fa.name AS de, COALESCE(ta.name, 'équipe') AS pour, c.name AS compte, m.message
+      FROM agent_memos m JOIN agents fa ON fa.id = m.from_agent_id LEFT JOIN agents ta ON ta.id = m.to_agent_id LEFT JOIN customers c ON c.id = m.customer_id
+      WHERE m.created_at > NOW() - INTERVAL '24 hours' ORDER BY m.created_at DESC LIMIT 30`).catch(() => ({ rows: [] }))).rows,
     checklist_a_faire: checklist.rows,
     tickets_ouverts: tickets.rows,
     actions_en_attente_de_validation: pending.rows[0].n,
@@ -197,9 +246,13 @@ function systemFor(agent: any, ctx?: any) {
     client: `Tu es l'agent dédié au client « ${agent.name} ». Tu suis pour Ouriel les services que Weboost gère pour ce client (résultats, santé du site, etc. selon ce qui est géré), ses tickets et ses factures, et tu proposes les prochaines actions utiles.`,
     accounting: `Tu es Ezra, l'agent comptabilité. Tu fais le point sur qui a payé, qui n'a pas encore payé et qui est en retard, et tu prépares des relances polies (en hébreu pour les clients israéliens, en français pour les clients français).`,
     marketing: `Tu es Max, conseiller marketing d'Ouriel. À partir de l'activité des clients, tu proposes des idées concrètes pour Weboost (contenu, publicité, offres) et pour les clients (optimisations, ventes additionnelles).`,
-    secretary: `Tu es Noa, la secrétaire et cheffe d'équipe. Tu fais le point général du matin : ce qui est urgent, ce qui attend sa validation, les tâches du jour. Tu commences par « Bonjour Ouriel ».`,
+    secretary: `Tu es Noa, la secrétaire et cheffe d'équipe. Tu fais le point général du matin : ce qui est urgent, ce qui attend sa validation, les tâches du jour. Tu rassembles ce que disent les experts (Léa, Adam, Sofia, Tal) et les agents clients en un plan clair et sans doublon : qui fait quoi, dans quel ordre. Tu commences par « Bonjour Ouriel ».`,
+    ...EXPERT_ROLES,
   };
   let scope = '';
+  if (agent.type === 'client' && ctx?.type_de_compte?.startsWith('projet')) {
+    role.client = `Tu es l'agent du projet « ${agent.name} », qui appartient à Ouriel (ce n'est pas un client). Tu suis sa croissance : site, visibilité, publicité, réseaux, selon les services cochés, et tu proposes les prochaines actions utiles. Pas de facturation ni de relance pour ce compte.`;
+  }
   if (agent.type === 'client') {
     const sv = ctx?.services_geres_par_weboost;
     scope = Array.isArray(sv)
@@ -240,19 +293,37 @@ function fallbackReport(agent: any, ctx: any) {
 }
 
 // ---------- Exécution d'un agent ----------
-export async function runAgent(agentId: number) {
+export async function runAgent(agentId: number, opts: { manual?: boolean } = {}) {
   const agent = (await pool.query(`SELECT * FROM agents WHERE id = $1`, [agentId])).rows[0];
   if (!agent || !agent.enabled) return null;
-  const ctx = await contextFor(agent);
+  // Léa regarde les captures des sites le lundi (ou quand on la relance à la main)
+  let images: { label: string; data: string }[] = [];
+  let ctx: any;
+  if (agent.type === 'design') {
+    const withScreens = opts.manual || new Date().getDay() === 1 || process.env.DESIGN_SCREENSHOTS === 'daily';
+    const d = await designContext(agent, withScreens);
+    ctx = d.ctx; images = d.images;
+  } else {
+    ctx = await contextFor(agent);
+  }
 
   let report: any;
   let aiError: any = null;
   if (isClaudeConfigured()) {
     try {
+      const content: any[] = [{ type: 'text', text: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 70000)}\n\nFais ton point.` }];
+      for (const im of images) {
+        const m = im.data.match(/^data:(image\/\w+);base64,(.+)$/);
+        if (!m) continue;
+        content.push({ type: 'text', text: `Capture de la page d'accueil : ${im.label}` });
+        content.push({ type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } });
+      }
+      const expert = EXPERT_TYPES.includes(agent.type);
       const text = await askClaude(
-        systemFor(agent, ctx) + '\n' + OUTPUT,
-        [{ role: 'user', content: `Données du jour (JSON) :\n${JSON.stringify(ctx, null, 1).slice(0, 60000)}\n\nFais ton point.` }],
-        3500
+        systemFor(agent, ctx) + '\n' + outputFor(agent),
+        [{ role: 'user', content: images.length ? content : content[0].text }],
+        agent.type === 'social' ? 9000 : expert ? 6000 : 3500,
+        agent.type === 'social' ? { webSearch: 4 } : {}
       );
       report = extractJson(text) || { summary: text.slice(0, 1200), highlights: [], actions: [] };
       report.source = 'ai';
@@ -268,22 +339,57 @@ export async function runAgent(agentId: number) {
   // métriques gardées pour l'affichage (pubs, factures)
   const metrics: any = {};
   if (agent.type === 'client' && ctx) metrics.publicite = (ctx as any).publicite;
+  if (agent.type === 'ads' && ctx) {
+    metrics.comptes = (ctx.comptes_publicitaires || []).map((c: any) => ({
+      compte: c.compte, devise: c.meta?.devise, depense: c.meta?.semaine?.spend, leads: c.meta?.semaine?.leads, cpl: c.meta?.semaine?.cpl,
+      evolution_cpl: c.meta?.evolution_pct?.cpl, roas: c.meta?.semaine?.roas, signaux: (c.meta?.signaux || []).length, erreur: c.meta?.error || (typeof c.meta === 'string' ? c.meta : undefined),
+    }));
+  }
+  if (agent.type === 'seo' && ctx) {
+    metrics.sites = (ctx.sites || []).map((s: any) => ({ compte: s.compte, domaine: s.domaine, note_seo: s.note_seo_google, problemes: (s.audit?.problemes_site?.length || 0) + (s.audit?.pages || []).reduce((n: number, p: any) => n + (p.problemes?.length || 0), 0), pages: s.audit?.pages?.length || 0 }));
+  }
   if (agent.type === 'accounting' && ctx) metrics.compta = { totaux: (ctx as any).totaux_par_devise, retard: (ctx as any).nombre_en_retard };
 
   await pool.query(
     `INSERT INTO agent_reports (agent_id, summary, highlights, metrics, source) VALUES ($1,$2,$3,$4,$5)`,
-    [agent.id, String(report.summary || ''), JSON.stringify(report.highlights || []), JSON.stringify(metrics), report.source]
+    [agent.id, String(report.summary || ''), JSON.stringify((report.highlights || []).slice(0, 10)), JSON.stringify(metrics), report.source]
   );
 
-  for (const a of (report.actions || []).slice(0, 4)) {
+  const findAccount = async (name: any) => {
+    if (!name) return null;
+    const n = String(name).trim();
+    return (await pool.query(`SELECT id FROM customers WHERE LOWER(name) = LOWER($1) OR name ILIKE $2 ORDER BY (LOWER(name) = LOWER($1)) DESC LIMIT 1`, [n, `%${n}%`])).rows[0]?.id || null;
+  };
+
+  // Messages aux collègues
+  const slugs: Record<string, number> = {};
+  for (const r of (await pool.query(`SELECT id, slug FROM agents WHERE slug = ANY($1)`, [['noa', 'ezra', 'max', 'lea', 'adam', 'sofia', 'tal']])).rows) slugs[r.slug] = r.id;
+  for (const m of (Array.isArray(report.memos) ? report.memos : []).slice(0, 4)) {
+    if (!m?.message) continue;
+    const to = String(m.to || 'equipe').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const toId = slugs[to] ?? null;
+    if (toId === agent.id) continue;
+    await pool.query(`INSERT INTO agent_memos (from_agent_id, to_agent_id, customer_id, message) VALUES ($1,$2,$3,$4)`,
+      [agent.id, toId, (await findAccount(m.account)) || agent.customer_id || null, String(m.message).slice(0, 1500)]).catch(() => {});
+  }
+
+  // Publications proposées par Tal → calendrier
+  if (agent.type === 'social' && Array.isArray(report.posts)) {
+    report.postsAdded = await insertProposedPosts(agent.id, report.posts);
+    if (report.postsAdded) report.highlights = [...(report.highlights || []), `${report.postsAdded} publication(s) ajoutée(s) au calendrier, à valider`];
+  }
+
+  const allowed = EXPERT_TYPES.includes(agent.type) ? ['task', 'message', 'info', 'article', 'creative', 'design'] : ['task', 'message', 'info'];
+  for (const a of (report.actions || []).slice(0, EXPERT_TYPES.includes(agent.type) ? 6 : 4)) {
     if (!a?.title) continue;
-    const kind = ['task', 'message', 'info'].includes(a.kind) ? a.kind : 'task';
+    const kind = allowed.includes(a.kind) ? a.kind : 'task';
+    const customerId = agent.customer_id || (await findAccount(a.account));
     // évite les doublons d'une action encore en attente
     const dup = await pool.query(`SELECT 1 FROM agent_queue_items WHERE agent_id = $1 AND status = 'pending' AND title = $2`, [agent.id, a.title]);
     if (dup.rowCount) continue;
     await pool.query(
       `INSERT INTO agent_queue_items (agent_id, customer_id, title, detail, kind, payload) VALUES ($1,$2,$3,$4,$5,$6)`,
-      [agent.id, agent.customer_id, String(a.title).slice(0, 500), a.detail || '', kind, JSON.stringify({ message: a.message || null })]
+      [agent.id, customerId, String(a.title).slice(0, 500), a.detail || '', kind, JSON.stringify({ message: a.message || null, brief: a.brief || null, account: a.account || null })]
     );
   }
   if (aiError) throw aiError;
@@ -304,7 +410,7 @@ export async function runMorningBriefing(trigger: 'manual' | 'cron' = 'manual') 
     await ensureAgents();
     const order = await pool.query(
       `SELECT id, name, type FROM agents WHERE enabled = true
-       ORDER BY CASE type WHEN 'client' THEN 1 WHEN 'accounting' THEN 2 WHEN 'marketing' THEN 3 ELSE 4 END, position`
+       ORDER BY CASE type WHEN 'client' THEN 1 WHEN 'accounting' THEN 2 WHEN 'ads' THEN 3 WHEN 'seo' THEN 3 WHEN 'design' THEN 4 WHEN 'social' THEN 5 WHEN 'marketing' THEN 6 ELSE 7 END, position`
     );
     for (const a of order.rows) {
       try { await runAgent(a.id); }
@@ -317,6 +423,31 @@ export async function runMorningBriefing(trigger: 'manual' | 'cron' = 'manual') 
     running = false;
   }
   return { runId, errors };
+}
+
+// ---------- Réunion d'équipe : experts + Max, puis synthèse de Noa ----------
+export async function runTeamMeeting() {
+  if (running) return { alreadyRunning: true };
+  running = true;
+  const run = await pool.query(`INSERT INTO agent_runs (trigger) VALUES ('meeting') RETURNING id`);
+  const errors: string[] = [];
+  try {
+    await ensureAgents();
+    const order = await pool.query(
+      `SELECT id, name FROM agents WHERE enabled = true AND type = ANY($1)
+       ORDER BY CASE type WHEN 'ads' THEN 1 WHEN 'seo' THEN 2 WHEN 'design' THEN 3 WHEN 'social' THEN 4 WHEN 'marketing' THEN 5 ELSE 6 END`,
+      [[...EXPERT_TYPES, 'marketing', 'secretary']]
+    );
+    for (const a of order.rows) {
+      try { await runAgent(a.id); } catch (e: any) { errors.push(`${a.name}: ${e.response?.data?.error?.message || e.message}`); }
+    }
+    await pool.query(`UPDATE agent_runs SET status = $1, error = $2, finished_at = NOW() WHERE id = $3`, [errors.length ? 'partial' : 'done', errors.join('\n') || null, run.rows[0].id]);
+  } catch (e: any) {
+    await pool.query(`UPDATE agent_runs SET status = 'error', error = $1, finished_at = NOW() WHERE id = $2`, [e.message, run.rows[0].id]);
+  } finally {
+    running = false;
+  }
+  return { runId: run.rows[0].id, errors };
 }
 
 // ---------- Conversation avec un agent ----------

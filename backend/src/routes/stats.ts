@@ -2,6 +2,7 @@ import express from 'express';
 import { pool } from '../database/connection';
 import { authenticate, requireAdmin } from '../middleware/auth';
 import { isSumitConfigured, listSumitDocuments } from '../services/connectors/sumit';
+import { monthlyBilling } from '../database/migrate-business';
 
 const router = express.Router();
 router.use(authenticate, requireAdmin);
@@ -64,9 +65,10 @@ router.get('/overview', async (_req, res) => {
     // ---------- Clients, tickets, tâches, agents ----------
     const [clients, tickets, ticketWeeks, tasks, queue, services] = await Promise.all([
       safe(pool.query(`
-        SELECT COUNT(*) FILTER (WHERE COALESCE(is_active_client, true))::int AS active,
-               COUNT(*) FILTER (WHERE is_active_client = false)::int AS inactive,
-               COUNT(*) FILTER (WHERE created_at > date_trunc('month', NOW()))::int AS new_this_month
+        SELECT COUNT(*) FILTER (WHERE COALESCE(is_active_client, true) AND COALESCE(account_type, 'client') = 'client')::int AS active,
+               COUNT(*) FILTER (WHERE is_active_client = false AND COALESCE(account_type, 'client') = 'client')::int AS inactive,
+               COUNT(*) FILTER (WHERE created_at > date_trunc('month', NOW()) AND COALESCE(account_type, 'client') = 'client')::int AS new_this_month,
+               COUNT(*) FILTER (WHERE account_type = 'internal')::int AS internal
         FROM customers`), { rows: [{}] } as any),
       safe(pool.query(`
         SELECT COUNT(*) FILTER (WHERE status IN ('open','in_progress'))::int AS open,
@@ -90,8 +92,26 @@ router.get('/overview', async (_req, res) => {
       safe(pool.query(`
         SELECT s AS service, COUNT(*)::int AS n
         FROM customers, jsonb_array_elements_text(COALESCE(services, '[]'::jsonb)) AS s
-        WHERE COALESCE(is_active_client, true) GROUP BY s ORDER BY n DESC`), { rows: [] } as any),
+        WHERE COALESCE(is_active_client, true) AND COALESCE(account_type, 'client') = 'client' GROUP BY s ORDER BY n DESC`), { rows: [] } as any),
     ]);
+
+    // ---------- Facturation prévue (fiches clients) ----------
+    const billingRows = await safe(pool.query(
+      `SELECT id, name, monthly_fee, billing_currency, extra_services FROM customers
+       WHERE COALESCE(is_active_client, true) AND COALESCE(account_type, 'client') = 'client'`), { rows: [] } as any);
+    const mrrByCurrency: Record<string, number> = {};
+    const thisMonthByCurrency: Record<string, number> = {};
+    const billingClients: any[] = [];
+    let missingFee = 0;
+    for (const c of billingRows.rows) {
+      const b = monthlyBilling(c);
+      if (!b.fee && !b.recurring && !b.oneOff) { missingFee++; continue; }
+      mrrByCurrency[b.currency] = (mrrByCurrency[b.currency] || 0) + b.mrr;
+      thisMonthByCurrency[b.currency] = (thisMonthByCurrency[b.currency] || 0) + b.total;
+      billingClients.push({ name: c.name, mrr: b.mrr, total: b.total, currency: b.currency });
+    }
+    billingClients.sort((a, b) => b.mrr - a.mrr);
+    const billing = { mrr: mrrByCurrency, thisMonth: thisMonthByCurrency, clients: billingClients, missingFee };
 
     // ---------- Disponibilité des sites ----------
     const [up, inc, incWeeks, perSite] = await Promise.all([
@@ -123,6 +143,7 @@ router.get('/overview', async (_req, res) => {
       topCustomers,
       outstanding,
       clients: clients.rows[0],
+      billing,
       services: services.rows,
       tickets: { ...tickets.rows[0], weeks: ticketWeeks.rows },
       tasks: tasks.rows[0],

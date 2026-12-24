@@ -28,6 +28,26 @@ if (!fs.existsSync('uploads/contracts/')) {
   fs.mkdirSync('uploads/contracts/', { recursive: true });
 }
 
+const truthy = (v: any) => v === true || v === 'true' || v === '1' || v === 1 || v === 'on';
+const money = (v: any) => (v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
+function cleanExtras(v: any) {
+  let arr: any[] = [];
+  try { arr = typeof v === 'string' ? JSON.parse(v) : Array.isArray(v) ? v : []; } catch { arr = []; }
+  return arr
+    .filter((e) => e && String(e.label || '').trim())
+    .slice(0, 50)
+    .map((e) => ({
+      id: String(e.id || Math.random().toString(36).slice(2, 10)),
+      label: String(e.label).trim().slice(0, 120),
+      amount: money(e.amount) || 0,
+      recurring: truthy(e.recurring),
+      month: !truthy(e.recurring) && /^\d{4}-\d{2}$/.test(String(e.month || '')) ? String(e.month) : null,
+      note: e.note ? String(e.note).slice(0, 300) : undefined,
+    }));
+}
+const ACCOUNT_TYPES = ['client', 'internal'];
+const CURRENCIES = ['ILS', 'EUR', 'USD', 'GBP'];
+
 // Get all customers
 router.get('/', authenticate, async (req: AuthRequest, res) => {
   try {
@@ -92,6 +112,10 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
       services = '[]',
       api_keys = '[]',
       user_id,
+      account_type,
+      monthly_fee,
+      billing_currency,
+      extra_services,
     } = req.body;
 
     if (!name) {
@@ -106,8 +130,9 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
         const result = await pool.query(
           `INSERT INTO customers (
             name, email, phone, address, company_number, website_url, contract_file_path,
-            custom_fields, collaboration_start_date, services, api_keys, user_id, created_by
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            custom_fields, collaboration_start_date, services, api_keys, user_id, created_by,
+            account_type, monthly_fee, billing_currency, extra_services
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
           RETURNING *`,
           [
             name, email, phone, address, company_number || null, website_url, contract_file_path,
@@ -116,7 +141,11 @@ router.post('/', authenticate, requireAdmin, upload.single('contract'), async (r
             typeof services === 'string' ? services : JSON.stringify(services),
             typeof api_keys === 'string' ? api_keys : JSON.stringify(api_keys),
             user_id ? parseInt(user_id) : null,
-            (req as AuthRequest).userId
+            (req as AuthRequest).userId,
+            ACCOUNT_TYPES.includes(account_type) ? account_type : 'client',
+            money(monthly_fee),
+            CURRENCIES.includes(billing_currency) ? billing_currency : 'ILS',
+            JSON.stringify(cleanExtras(extra_services)),
           ]
         );
 
@@ -144,6 +173,10 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
       api_keys,
       user_id,
       is_active_client,
+      account_type,
+      monthly_fee,
+      billing_currency,
+      extra_services,
     } = req.body;
 
     const updates: string[] = [];
@@ -205,7 +238,23 @@ router.put('/:id', authenticate, requireAdmin, upload.single('contract'), async 
     }
     if (is_active_client !== undefined) {
       updates.push(`is_active_client = $${paramCount++}`);
-      values.push(Boolean(is_active_client));
+      values.push(truthy(is_active_client));
+    }
+    if (account_type !== undefined && ACCOUNT_TYPES.includes(account_type)) {
+      updates.push(`account_type = $${paramCount++}`);
+      values.push(account_type);
+    }
+    if (monthly_fee !== undefined) {
+      updates.push(`monthly_fee = $${paramCount++}`);
+      values.push(money(monthly_fee));
+    }
+    if (billing_currency !== undefined && CURRENCIES.includes(billing_currency)) {
+      updates.push(`billing_currency = $${paramCount++}`);
+      values.push(billing_currency);
+    }
+    if (extra_services !== undefined) {
+      updates.push(`extra_services = $${paramCount++}`);
+      values.push(JSON.stringify(cleanExtras(extra_services)));
     }
 
     if (updates.length === 0) {

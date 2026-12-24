@@ -39,6 +39,10 @@ export function profileFor(type: string, id: number): VoiceProfile {
   if (type === 'secretary') return { pitch: 1.08, rate: 1.02, female: true };
   if (type === 'accounting') return { pitch: 0.9, rate: 0.98 };
   if (type === 'marketing') return { pitch: 1.0, rate: 1.06 };
+  if (type === 'design') return { pitch: 1.15, rate: 1.04, female: true };
+  if (type === 'ads') return { pitch: 0.92, rate: 1.05 };
+  if (type === 'seo') return { pitch: 1.1, rate: 1.0, female: true };
+  if (type === 'social') return { pitch: 1.02, rate: 1.1 };
   const pitches = [0.95, 1.05, 1.12, 0.88, 1.0];
   return { pitch: pitches[id % pitches.length], rate: 1.03, female: id % 2 === 0 };
 }

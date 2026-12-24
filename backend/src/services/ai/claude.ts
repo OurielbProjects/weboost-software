@@ -13,30 +13,41 @@ export function isClaudeConfigured(): boolean {
   return !!process.env.ANTHROPIC_API_KEY;
 }
 
-export async function askClaude(system: string, messages: ChatTurn[], maxTokens = 1500): Promise<string> {
+export interface AskOptions {
+  // recherche web côté Anthropic (tendances, actualité) : nombre maximum de recherches
+  webSearch?: number;
+}
+
+export async function askClaude(system: string, messages: ChatTurn[], maxTokens = 1500, opts: AskOptions = {}): Promise<string> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY manquante dans backend/.env');
 
   const model = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
-  const response = await axios.post(
-    'https://api.anthropic.com/v1/messages',
-    { model, max_tokens: maxTokens, system, messages },
-    {
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
-      timeout: 120000,
-    }
-  );
-
-  const blocks = response.data?.content || [];
-  return blocks
-    .filter((b: any) => b.type === 'text')
-    .map((b: any) => b.text)
-    .join('\n')
-    .trim();
+  const tools = opts.webSearch && process.env.AGENTS_WEB_SEARCH !== '0'
+    ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: opts.webSearch }]
+    : undefined;
+  const convo: any[] = [...messages];
+  const texts: string[] = [];
+  // une recherche web longue peut être mise en pause par l'API : on relance jusqu'à 3 fois
+  for (let i = 0; i < 3; i++) {
+    const response = await axios.post(
+      process.env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages',
+      { model, max_tokens: maxTokens, system, messages: convo, ...(tools ? { tools } : {}) },
+      {
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'content-type': 'application/json',
+        },
+        timeout: tools ? 240000 : 120000,
+      }
+    );
+    const blocks = response.data?.content || [];
+    texts.push(...blocks.filter((b: any) => b.type === 'text').map((b: any) => b.text));
+    if (response.data?.stop_reason !== 'pause_turn') break;
+    convo.push({ role: 'assistant', content: blocks });
+  }
+  return texts.join('').trim();
 }
 
 // Extrait le premier objet JSON d'une réponse (Claude peut entourer le JSON de texte ou de ```json)

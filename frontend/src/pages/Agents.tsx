@@ -3,7 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
 import {
   Play, Loader2, ArrowLeft, ArrowRight, ExternalLink, Volume2, Square, FileDown, ZoomIn, ZoomOut, Maximize2, Power, AlertTriangle,
+  Users, CalendarDays, FileText,
 } from 'lucide-react';
+import TeamFeed from '../components/agents/TeamFeed';
 import OfficeScene from '../components/agents/OfficeScene';
 import QueueItem, { QueueEntry } from '../components/agents/QueueItem';
 import { useAuthStore } from '../store/authStore';
@@ -19,7 +21,7 @@ interface Agent {
   slug: string;
   name: string;
   role: string;
-  type: 'secretary' | 'client' | 'accounting' | 'marketing';
+  type: 'secretary' | 'client' | 'accounting' | 'marketing' | 'design' | 'ads' | 'seo' | 'social';
   color: string;
   enabled: boolean;
   customer_id?: number | null;
@@ -89,6 +91,7 @@ export default function Agents() {
       ...on.filter((x) => x.type === 'client'),
       ...on.filter((x) => x.type === 'accounting'),
       ...on.filter((x) => x.type === 'marketing'),
+      ...['design', 'ads', 'seo', 'social'].flatMap((t) => on.filter((x) => x.type === t)),
       ...a.filter((x) => !x.enabled),
     ];
   }, [data]);
@@ -98,8 +101,8 @@ export default function Agents() {
   const offCount = order.filter((a) => !a.enabled).length;
   const downAgents = order.filter((a) => a.enabled && (a.sites_down || 0) > 0);
 
-  const runNow = async () => {
-    await axios.post('/api/agents/run');
+  const runNow = async (what: 'run' | 'meeting' = 'run') => {
+    await axios.post(`/api/agents/${what}`);
     setData((d) => (d ? { ...d, running: true } : d));
     if (timer.current) window.clearTimeout(timer.current);
     const tick = async () => {
@@ -181,7 +184,17 @@ export default function Agents() {
               {data.connectors[k] ? '● ' : '○ '}{label}
             </span>
           ))}
-          <button onClick={runNow} disabled={data.running} className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60" style={{ background: 'linear-gradient(135deg,#06b6d4,#6366f1)' }}>
+          <Link to="/social" className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/[0.04]">
+            <CalendarDays size={16} /> Calendrier social
+          </Link>
+          <Link to="/livrables" className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/[0.04]">
+            <FileText size={16} /> Livrables
+          </Link>
+          <button onClick={() => runNow('meeting')} disabled={data.running} title="Les experts et Max refont leur analyse, se transmettent leurs infos, puis Noa fait la synthèse"
+            className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold border border-violet-400/40 text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/15 disabled:opacity-60">
+            <Users size={16} /> Réunion d'équipe
+          </button>
+          <button onClick={() => runNow('run')} disabled={data.running} className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60" style={{ background: 'linear-gradient(135deg,#06b6d4,#6366f1)' }}>
             {data.running ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
             {data.running ? 'Les agents travaillent…' : 'Lancer le point du matin'}
           </button>
@@ -319,6 +332,8 @@ export default function Agents() {
           )}
         </section>
       </div>
+
+      <TeamFeed onOpen={(id) => navigate(`/agents/${id}`)} refreshKey={data.lastRun?.finished_at || ''} />
     </div>
   );
 }

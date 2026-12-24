@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import BillingCard from '../components/customers/BillingCard';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from '../utils/api';
 import {
@@ -26,6 +27,10 @@ interface Customer {
   custom_fields?: any;
   api_keys?: ApiKey[];
   is_active_client?: boolean;
+  account_type?: 'client' | 'internal';
+  monthly_fee?: number | string | null;
+  billing_currency?: string;
+  extra_services?: any[];
 }
 
 interface Invoice {
@@ -381,6 +386,13 @@ export default function CustomerDetail() {
     }
   };
 
+  const handleAccountType = async (account_type: 'client' | 'internal') => {
+    if (!id || !customer || customer.account_type === account_type) return;
+    const r = await axios.put(`/api/customers/${id}`, { account_type });
+    setCustomer({ ...customer, ...r.data.customer });
+  };
+  const isInternal = customer?.account_type === 'internal';
+
   const getApiKeyLabel = (type: string) => {
     switch (type) {
       case 'pagespeed':
@@ -421,41 +433,49 @@ export default function CustomerDetail() {
           <ArrowLeft size={20} />
           Retour aux clients
         </button>
-        <div className="flex items-center gap-4 flex-wrap">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">{customer.name}</h1>
-          {/* Badge statut client */}
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${
-            customer.is_active_client !== false
-              ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
-              : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
-          }`}>
-            {customer.is_active_client !== false ? (
-              <><UserCheck size={15} /> Client actif</>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">{customer.name}</h1>
+            {isInternal ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium bg-violet-500/10 text-violet-700 dark:text-violet-300">
+                <Building2 size={15} /> À moi
+              </span>
             ) : (
-              <><UserX size={15} /> Ancien client</>
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${
+                customer.is_active_client !== false
+                  ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                  : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+              }`}>
+                {customer.is_active_client !== false ? <><UserCheck size={15} /> Client actif</> : <><UserX size={15} /> Ancien client</>}
+              </span>
             )}
-          </span>
+          </div>
+          {user?.role === 'admin' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-gray-100 dark:bg-white/[0.05] p-1 text-sm" role="group" aria-label="Type de compte">
+                {([['client', 'Client'], ['internal', 'À moi']] as const).map(([k, l]) => (
+                  <button key={k} onClick={() => handleAccountType(k)}
+                    className={`px-3 py-1.5 rounded-lg transition ${(customer.account_type || 'client') === k ? 'bg-white dark:bg-white/10 shadow-sm font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}`}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={handleToggleActiveClient}
+                disabled={togglingActive}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+                  customer.is_active_client !== false
+                    ? 'bg-gray-100 dark:bg-white/[0.05] text-gray-700 dark:text-gray-300 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400'
+                    : 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-900/40'
+                }`}
+              >
+                {togglingActive ? <span>Mise à jour...</span>
+                  : customer.is_active_client !== false ? <><UserX size={16} /> {isInternal ? 'Mettre en pause' : 'Marquer comme ancien client'}</>
+                  : <><UserCheck size={16} /> Réactiver</>}
+              </button>
+            </div>
+          )}
         </div>
-        {/* Toggle admin */}
-        {user?.role === 'admin' && (
-          <button
-            onClick={handleToggleActiveClient}
-            disabled={togglingActive}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              customer.is_active_client !== false
-                ? 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400'
-                : 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-900/40'
-            }`}
-          >
-            {togglingActive ? (
-              <span>Mise à jour...</span>
-            ) : customer.is_active_client !== false ? (
-              <><UserX size={16} /> Marquer comme ancien client</>
-            ) : (
-              <><UserCheck size={16} /> Réactiver comme client actif</>
-            )}
-          </button>
-        )}
       </div>
 
       {/* Informations du client */}
@@ -534,6 +554,11 @@ export default function CustomerDetail() {
           )}
         </div>
       </div>
+
+      {/* Facturation mensuelle (comptes clients) */}
+      {user?.role === 'admin' && !isInternal && (
+        <BillingCard customerId={customer.id} initial={customer} onSaved={(c) => setCustomer({ ...customer, ...c })} />
+      )}
 
       {/* Section API Keys */}
       {user?.role === 'admin' && (

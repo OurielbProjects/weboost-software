@@ -60,6 +60,11 @@ export default function Stats() {
         <Kpi icon={Wallet} title="CA 12 mois" value={money(total12, cur)} />
         <Kpi icon={AlertTriangle} title="Impayés" value={money(d.outstanding.unpaid + d.outstanding.overdue, cur)} sub={`dont ${money(d.outstanding.overdue, cur)} en retard`} tone={d.outstanding.overdue ? 'text-red-500' : undefined} />
         <Kpi icon={Users} title="Clients actifs" value={String(d.clients.active ?? 0)} sub={`${d.clients.inactive ?? 0} inactif(s) · ${d.clients.new_this_month ?? 0} nouveau(x) ce mois`} />
+        {d.billing && Object.keys(d.billing.mrr || {}).length > 0 && (
+          <Kpi icon={Wallet} title="Facturé chaque mois (prévu)"
+            value={Object.entries(d.billing.mrr as Record<string, number>).map(([c, v]) => money(v, c)).join(' + ')}
+            sub={`d'après les fiches clients${d.billing.missingFee ? ` · ${d.billing.missingFee} client(s) sans montant` : ''}`} />
+        )}
         <Kpi icon={Activity} title="Disponibilité 30 j" value={pct(m.uptime30)} sub={`${m.incidents30} panne(s) · ${mins(m.downtimeMin)} d'arrêt`} tone={m.uptime30 != null && m.uptime30 < 0.995 ? 'text-amber-500' : 'text-green-600 dark:text-green-400'} />
       </div>
 

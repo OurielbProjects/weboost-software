@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import { useFrame, useLoader } from '@react-three/fiber';
 import { Html, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
-import { Code2, Calculator, TrendingUp, Coffee, AlertTriangle, Users } from 'lucide-react';
+import { Code2, Calculator, TrendingUp, Coffee, AlertTriangle, Users, Sparkles } from 'lucide-react';
 
 // ============================================================
 //  Plan et décor du bureau Weboost (style maquette) :
@@ -21,6 +21,15 @@ export const ROOM = {
   ezra: { x0: 6, x1: 17.4, z0: -10.6, z1: -3.6 },
   max: { x0: 6, x1: 17.4, z0: -3.6, z1: 2.2 },
   cafe: { x0: 6, x1: 17.4, z0: 2.2, z1: 10.6 },
+  experts: { x0: -1.8, x1: 3.9, z0: -10.6, z1: -1.4 },
+};
+
+// Pôle experts : Léa, Adam (fond), Sofia, Tal (devant)
+export const EXPERT_SEATS: Record<string, P2 & { back: boolean }> = {
+  design: { x: 0, z: -8.6, back: true },
+  ads: { x: 2.6, z: -8.6, back: true },
+  seo: { x: 0, z: -5.0, back: false },
+  social: { x: 2.6, z: -5.0, back: false },
 };
 const ROW_A = -7.5; // robots de la rangée du fond (bureaux devant eux à -6.5)
 const ROW_B = -3.9; // robots de la rangée de devant (bureaux à -2.9)
@@ -73,6 +82,21 @@ export function planFor(type: string, seat?: { x: number; z: number; back: boole
         : [{ x: 14.8, z: -2.3 }, { x: 14.8, z: 0.9 }, { x: rand(7.5, 16), z: rand(0.3, 1.5) }],
     };
   }
+  if (EXPERT_SEATS[type]) {
+    const e = EXPERT_SEATS[type];
+    const aisle = e.back ? -9.5 : -6.25;
+    const out = [{ x: e.x, z: aisle }, { x: -1.3, z: aisle }, { x: -1.3, z: -1.6 }];
+    return {
+      home: { x: e.x, z: e.z },
+      plan: () => {
+        const r = Math.random();
+        if (r < 0.16) return [...out, { x: -1.3, z: 0.3 }, { x: 4.6, z: 0.3 }, ...toCafe, cafeSpot()];
+        // petite réunion entre experts, au milieu de la pièce
+        if (r < 0.42) return [{ x: e.x, z: aisle }, { x: e.back ? rand(0.4, 2.2) : rand(0.4, 2.2), z: -6.25 + rand(-0.2, 0.2) }];
+        return [{ x: e.x, z: aisle }, { x: rand(-1.1, 3.4), z: aisle }];
+      },
+    };
+  }
   const s = seat!;
   const aisle = s.back ? -8.9 : -5.2;
   return {
@@ -94,6 +118,7 @@ const M = {
   ledCyan: new THREE.MeshStandardMaterial({ color: '#7ee7ff', emissive: '#22d3ee', emissiveIntensity: 2.2 }),
   ledRed: new THREE.MeshStandardMaterial({ color: '#ff6b6b', emissive: '#ff1f3d', emissiveIntensity: 2.6 }),
   ledWarm: new THREE.MeshStandardMaterial({ color: '#ffd9a0', emissive: '#ffb547', emissiveIntensity: 2.2 }),
+  ledViolet: new THREE.MeshStandardMaterial({ color: '#f0abfc', emissive: '#c026d3', emissiveIntensity: 2.2 }),
   white: new THREE.MeshPhysicalMaterial({ color: '#f3f6fb', roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
   wood: new THREE.MeshStandardMaterial({ color: '#a77b52', roughness: 0.55 }),
   darkWood: new THREE.MeshStandardMaterial({ color: '#4a3324', roughness: 0.6 }),
@@ -225,10 +250,10 @@ function PrisonLight() {
 }
 
 // Carte de pièce (titre + icône + actions en attente)
-export function RoomCard({ x, y = 2.4, z, title, icon, count, tone = 'cyan' }: { x: number; y?: number; z: number; title: string; icon: 'team' | 'ezra' | 'max' | 'cafe' | 'off'; count?: number; tone?: 'cyan' | 'red' | 'warm' }) {
-  const I = { team: Users, ezra: Calculator, max: TrendingUp, cafe: Coffee, off: AlertTriangle }[icon];
+export function RoomCard({ x, y = 2.4, z, title, icon, count, tone = 'cyan' }: { x: number; y?: number; z: number; title: string; icon: 'team' | 'ezra' | 'max' | 'cafe' | 'off' | 'experts'; count?: number; tone?: 'cyan' | 'red' | 'warm' | 'violet' }) {
+  const I = { team: Users, ezra: Calculator, max: TrendingUp, cafe: Coffee, off: AlertTriangle, experts: Sparkles }[icon];
   const code = icon === 'team' ? Code2 : null;
-  const color = tone === 'red' ? '#f87171' : tone === 'warm' ? '#fbbf24' : '#7dd3fc';
+  const color = tone === 'red' ? '#f87171' : tone === 'warm' ? '#fbbf24' : tone === 'violet' ? '#e879f9' : '#7dd3fc';
   return (
     <Html position={[x, y, z]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
       <div className="flex items-center gap-2 whitespace-nowrap rounded-2xl px-3.5 py-2 text-[13px] font-bold shadow-2xl backdrop-blur"
@@ -241,7 +266,7 @@ export function RoomCard({ x, y = 2.4, z, title, icon, count, tone = 'cyan' }: {
   );
 }
 
-export function OfficeSet({ hasPrisoners, counts }: { hasPrisoners: boolean; counts: { team: number; ezra: number; max: number; off: number } }) {
+export function OfficeSet({ hasPrisoners, counts }: { hasPrisoners: boolean; counts: { team: number; ezra: number; max: number; off: number; experts: number } }) {
   const [logoLight, logoDark] = useLoader(THREE.TextureLoader, ['/office/logo-light.png', '/office/logo-dark.png']);
   logoLight.colorSpace = THREE.SRGBColorSpace;
   logoDark.colorSpace = THREE.SRGBColorSpace;
@@ -270,6 +295,7 @@ export function OfficeSet({ hasPrisoners, counts }: { hasPrisoners: boolean; cou
       {floor(ROOM.max, '#3a4868')}
       {floor(ROOM.cafe, '#7a5638', 0.6)}
       {floor(ROOM.prison, '#3a0f17', 0.7, '#7f1d1d')}
+      {floor(ROOM.experts, '#3d3a6b', 0.75, '#4c1d95')}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[1, 0.008, 4.2]} receiveShadow>
         <circleGeometry args={[4.2, 64]} />
         <meshStandardMaterial color="#1e3a5f" roughness={0.6} emissive="#0c4a6e" emissiveIntensity={0.25} />
@@ -309,6 +335,21 @@ export function OfficeSet({ hasPrisoners, counts }: { hasPrisoners: boolean; cou
         <mesh position={[0, 0, 0.06]}><planeGeometry args={[0.95 * darkAspect, 0.95]} /><meshBasicMaterial map={logoDark} transparent toneMapped={false} /></mesh>
       </group>
       <Plant x={-16.8} z={-10} /><Plant x={-3} z={-10} /><Plant x={-16.8} z={-1.8} s={0.85} />
+
+      {/* ===== pôle experts (UI/UX, pubs, SEO, réseaux sociaux) ===== */}
+      <Glass from={[3.9, -10.9]} to={[3.9, -2.6]} mat={M.ledViolet} />
+      <Led from={[-1.8, -1.4]} to={[0.2, -1.4]} mat={M.ledViolet} />
+      <Led from={[2.4, -1.4]} to={[3.9, -1.4]} mat={M.ledViolet} />
+      {Object.values(EXPERT_SEATS).map((e) => <Workstation key={`${e.x}${e.z}`} x={e.x} z={e.z + 1} />)}
+      {/* tableau d'idées sur le mur du fond */}
+      <group position={[1.05, 1.9, -10.9]}>
+        <mesh><boxGeometry args={[4.4, 1.7, 0.06]} /><meshStandardMaterial color="#f8fafc" roughness={0.5} /></mesh>
+        {[[-1.5, 0.45, '#f472b6'], [-0.6, 0.35, '#38bdf8'], [0.4, 0.5, '#34d399'], [1.4, 0.3, '#fb7185'], [-1.1, -0.35, '#facc15'], [0.0, -0.4, '#e879f9'], [1.1, -0.3, '#38bdf8']].map(([px, py, c], i) => (
+          <mesh key={i} position={[px as number, py as number, 0.04]} rotation={[0, 0, ((i % 3) - 1) * 0.08]}><planeGeometry args={[0.55, 0.5]} /><meshStandardMaterial color={c as string} roughness={0.8} /></mesh>
+        ))}
+      </group>
+      <pointLight position={[1, 2.6, -6]} color="#c084fc" intensity={7} distance={8} />
+      <Plant x={3.4} z={-10.1} s={0.75} />
 
       {/* ===== accueil + salon ===== */}
       <ReceptionDesk logo={logoLight} />
@@ -386,6 +427,7 @@ export function OfficeSet({ hasPrisoners, counts }: { hasPrisoners: boolean; cou
       <RoomCard x={8.8} z={-10.3} y={3.2} title="Compta · Ezra" icon="ezra" count={counts.ezra} />
       <RoomCard x={8.2} z={-3.3} y={1.9} title="Marketing · Max" icon="max" count={counts.max} />
       <RoomCard x={8.6} z={2.5} y={2.3} title="Coin café" icon="cafe" tone="warm" />
+      <RoomCard x={1.05} z={-10.3} y={3.2} title="Pôle experts" icon="experts" tone="violet" count={counts.experts} />
       <RoomCard x={-12} z={2.2} y={2.2} title={counts.off ? `Agents déconnectés · ${counts.off}` : 'Agents déconnectés'} icon="off" tone="red" />
     </group>
   );

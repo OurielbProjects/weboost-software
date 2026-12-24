@@ -15,7 +15,7 @@ import { OfficeSet, P2, rand, clientSeats, prisonSpots, planFor } from './layout
 export interface OfficeAgent {
   id: number;
   name: string;
-  type: 'secretary' | 'client' | 'accounting' | 'marketing';
+  type: 'secretary' | 'client' | 'accounting' | 'marketing' | 'design' | 'ads' | 'seo' | 'social';
   color: string;
   pending_count: number;
   enabled: boolean;
@@ -304,6 +304,7 @@ function Scene({ agents, selectedId, speakingId, running, speech, onSelect, cont
           team: agents.filter((a) => a.type === 'client' && a.enabled).reduce((t, a) => t + a.pending_count, 0),
           ezra: agents.filter((a) => a.type === 'accounting').reduce((t, a) => t + a.pending_count, 0),
           max: agents.filter((a) => a.type === 'marketing').reduce((t, a) => t + a.pending_count, 0),
+          experts: agents.filter((a) => ['design', 'ads', 'seo', 'social'].includes(a.type)).reduce((t, a) => t + a.pending_count, 0),
           off: agents.filter((a) => !a.enabled).length,
         }}
       />

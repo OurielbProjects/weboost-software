@@ -4,6 +4,8 @@ import axios from '../utils/api';
 import { Plus, Mail, Phone, Globe, Calendar, FileText, Trash2, Edit2, UserCheck, UserX } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import ServicePicker from '../components/ServicePicker';
+import { billingOf, fmtMoney, CURRENCY_SYMBOL } from '../components/customers/BillingCard';
+import { Building2, Wallet } from 'lucide-react';
 
 interface ApiKey {
   type: 'pagespeed' | 'analytics' | 'google-ads';
@@ -24,6 +26,10 @@ interface Customer {
   api_keys?: ApiKey[];
   user_id?: number | null;
   is_active_client?: boolean;
+  account_type?: 'client' | 'internal';
+  monthly_fee?: number | string | null;
+  billing_currency?: string;
+  extra_services?: any[];
 }
 
 interface ClientUser {
@@ -51,7 +57,11 @@ export default function Customers() {
     services: [] as string[],
     api_keys: [] as ApiKey[],
     user_id: '' as string,
+    account_type: 'client' as 'client' | 'internal',
+    monthly_fee: '' as string,
+    billing_currency: 'ILS',
   });
+  const [tab, setTab] = useState<'clients' | 'internal' | 'former'>('clients');
 
   useEffect(() => {
     fetchCustomers();
@@ -77,12 +87,13 @@ export default function Customers() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (user?.role !== 'admin') return;
+    const payload = { ...formData, monthly_fee: formData.monthly_fee === '' ? null : Number(formData.monthly_fee) };
 
     try {
       if (editingCustomer) {
-        await axios.put(`/api/customers/${editingCustomer.id}`, formData);
+        await axios.put(`/api/customers/${editingCustomer.id}`, payload);
       } else {
-        await axios.post('/api/customers', formData);
+        await axios.post('/api/customers', payload);
       }
       setShowModal(false);
       setEditingCustomer(null);
@@ -97,6 +108,9 @@ export default function Customers() {
         services: [],
         api_keys: [],
         user_id: '',
+        account_type: 'client',
+        monthly_fee: '',
+        billing_currency: 'ILS',
       });
       fetchCustomers();
     } catch (error: any) {
@@ -118,6 +132,9 @@ export default function Customers() {
       services: Array.isArray(customer.services) ? customer.services : [],
       api_keys: Array.isArray(customer.api_keys) ? customer.api_keys : [],
       user_id: customer.user_id != null ? String(customer.user_id) : '',
+      account_type: customer.account_type || 'client',
+      monthly_fee: customer.monthly_fee != null ? String(Number(customer.monthly_fee)) : '',
+      billing_currency: customer.billing_currency || 'ILS',
     });
     setShowModal(true);
   };
@@ -153,30 +170,66 @@ export default function Customers() {
     }
   };
 
+  const isInternal = (c: Customer) => c.account_type === 'internal';
+  const isActive = (c: Customer) => c.is_active_client !== false;
+  const counts = {
+    clients: customers.filter((c) => !isInternal(c) && isActive(c)).length,
+    internal: customers.filter(isInternal).length,
+    former: customers.filter((c) => !isInternal(c) && !isActive(c)).length,
+    noFee: customers.filter((c) => !isInternal(c) && isActive(c) && !billingOf(c).mrr).length,
+  };
+  const mrr: Record<string, number> = {};
+  for (const c of customers) {
+    if (isInternal(c) || !isActive(c)) continue;
+    const b = billingOf(c);
+    if (b.mrr) mrr[b.currency] = (mrr[b.currency] || 0) + b.mrr;
+  }
+  const shown = user?.role !== 'admin' ? customers : customers.filter((c) =>
+    tab === 'internal' ? isInternal(c) : tab === 'former' ? !isInternal(c) && !isActive(c) : !isInternal(c) && isActive(c));
+
   if (loading) {
     return <div className="text-center py-12">Chargement...</div>;
   }
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">Customers</h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-2">Gestion de vos clients</p>
+          <p className="text-gray-600 dark:text-gray-400 mt-2">Vos clients et vos propres projets</p>
         </div>
         {user?.role === 'admin' && (
           <button
-            onClick={() => setShowModal(true)}
+            onClick={() => { setEditingCustomer(null); setFormData((f) => ({ ...f, account_type: tab === 'internal' ? 'internal' : 'client' })); setShowModal(true); }}
             className="btn btn-primary flex items-center gap-2"
           >
             <Plus size={20} />
-            Nouveau client
+            {tab === 'internal' ? 'Nouveau projet à moi' : 'Nouveau client'}
           </button>
         )}
       </div>
 
+      {user?.role === 'admin' && (
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+          <div className="inline-flex rounded-xl bg-gray-100 dark:bg-white/[0.05] p-1 text-sm">
+            {([['clients', `Clients actifs (${counts.clients})`], ['internal', `À moi (${counts.internal})`], ['former', `Anciens clients (${counts.former})`]] as const).map(([k, l]) => (
+              <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg transition ${tab === k ? 'bg-white dark:bg-white/10 shadow-sm font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}`}>
+                {l}
+              </button>
+            ))}
+          </div>
+          {tab === 'clients' && Object.keys(mrr).length > 0 && (
+            <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+              <Wallet size={16} className="text-primary-500" />
+              Facturé chaque mois : <b className="text-gray-900 dark:text-gray-100">{Object.entries(mrr).map(([cur, v]) => fmtMoney(v, cur)).join(' + ')}</b>
+              {counts.noFee > 0 && <span className="text-gray-400">· {counts.noFee} sans montant</span>}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {customers.map((customer) => (
+        {shown.map((customer) => (
           <div 
             key={customer.id} 
             className="card cursor-pointer hover:shadow-lg transition-shadow"
@@ -187,17 +240,26 @@ export default function Customers() {
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                   {customer.name}
                 </h3>
-                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
-                  customer.is_active_client !== false
-                    ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
-                    : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
-                }`}>
-                  {customer.is_active_client !== false ? (
-                    <><UserCheck size={11} /> Client actif</>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isInternal(customer) ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-violet-500/10 text-violet-700 dark:text-violet-300">
+                      <Building2 size={11} /> À moi
+                    </span>
                   ) : (
-                    <><UserX size={11} /> Ancien client</>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
+                      isActive(customer)
+                        ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                        : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                    }`}>
+                      {isActive(customer) ? <><UserCheck size={11} /> Client actif</> : <><UserX size={11} /> Ancien client</>}
+                    </span>
                   )}
-                </span>
+                  {!isInternal(customer) && billingOf(customer).mrr > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-primary-500/10 text-primary-700 dark:text-primary-300">
+                      {fmtMoney(billingOf(customer).mrr, billingOf(customer).currency)} / mois
+                    </span>
+                  )}
+                </div>
               </div>
               {user?.role === 'admin' && (
                 <div className="flex items-center gap-2 ml-2" onClick={(e) => e.stopPropagation()}>
@@ -290,7 +352,7 @@ export default function Customers() {
         ))}
       </div>
 
-      {customers.length === 0 && (
+      {shown.length === 0 && (
         <div className="card text-center py-12">
           <p className="text-gray-600 dark:text-gray-400">Aucun client pour le moment</p>
         </div>
@@ -298,11 +360,23 @@ export default function Customers() {
 
       {showModal && user?.role === 'admin' && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full mx-4">
+          <div className="bg-white dark:bg-surface-800 border border-gray-200 dark:border-white/10 rounded-2xl p-6 max-w-md w-full mx-4 max-h-[90vh] overflow-y-auto shadow-2xl">
             <h2 className="text-2xl font-bold mb-4">
-              {editingCustomer ? 'Modifier le client' : 'Nouveau client'}
+              {editingCustomer ? (formData.account_type === 'internal' ? 'Modifier le projet' : 'Modifier le client') : (formData.account_type === 'internal' ? 'Nouveau projet à moi' : 'Nouveau client')}
             </h2>
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-2">Type de compte</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([['client', 'Client', 'je lui facture mes services'], ['internal', 'À moi', 'Weboost, ScanChat…']] as const).map(([k, l, h]) => (
+                    <button type="button" key={k} onClick={() => setFormData({ ...formData, account_type: k })}
+                      className={`text-left rounded-xl border px-3 py-2 transition ${formData.account_type === k ? 'border-primary-500 bg-primary-500/10' : 'border-gray-200 dark:border-white/10 hover:border-gray-300 dark:hover:border-white/20'}`}>
+                      <span className="block text-sm font-semibold text-gray-900 dark:text-gray-100">{l}</span>
+                      <span className="block text-xs text-gray-500 dark:text-gray-400">{h}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div>
                 <label className="block text-sm font-medium mb-2">Nom *</label>
                 <input
@@ -350,6 +424,22 @@ export default function Customers() {
                   className="input"
                 />
               </div>
+
+              {formData.account_type === 'client' && (
+                <div>
+                  <label className="block text-sm font-medium mb-2">Montant facturé chaque mois</label>
+                  <div className="grid grid-cols-[1fr_7rem] gap-2">
+                    <div className="relative">
+                      <input type="number" min="0" value={formData.monthly_fee} onChange={(e) => setFormData({ ...formData, monthly_fee: e.target.value })} className="input pr-10" placeholder="ex. 1500" />
+                      <span className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400">{CURRENCY_SYMBOL[formData.billing_currency] || ''}</span>
+                    </div>
+                    <select value={formData.billing_currency} onChange={(e) => setFormData({ ...formData, billing_currency: e.target.value })} className="input" aria-label="Devise">
+                      <option value="ILS">₪ ILS</option><option value="EUR">€ EUR</option><option value="USD">$ USD</option><option value="GBP">£ GBP</option>
+                    </select>
+                  </div>
+                  <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Les services en extra s'ajoutent dans la fiche du client.</p>
+                </div>
+              )}
 
               {/* Services gérés par Weboost : l'agent du client ne parle que de ceux-là */}
               <div>
@@ -448,6 +538,9 @@ export default function Customers() {
                       services: [],
                       api_keys: [],
                       user_id: '',
+                      account_type: 'client',
+                      monthly_fee: '',
+                      billing_currency: 'ILS',
                     });
                   }}
                   className="btn btn-secondary flex-1"

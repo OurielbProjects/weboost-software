@@ -4,6 +4,7 @@ import axios from '../utils/api';
 import { ArrowLeft, Loader2, RefreshCw, Send, Save, Paperclip, Volume2, Square, FileDown, X } from 'lucide-react';
 import Robot from '../components/agents/Robot';
 import QueueItem from '../components/agents/QueueItem';
+import { AdsExpertTable, SeoExpertTable, MemosPanel, DeliverablesPanel, SocialShortcut } from '../components/agents/ExpertPanels';
 import ServicePicker from '../components/ServicePicker';
 import { profileFor, speakSequence, stopSpeaking, voiceAvailable } from '../utils/voice';
 import { printReport } from '../utils/printReport';
@@ -169,10 +170,23 @@ export default function AgentDetail() {
 
   const rerun = async () => {
     setRunning(true);
-    try { await axios.post(`/api/agents/${id}/run`); await load(); }
+    try {
+      const before = data?.reports?.[0]?.id;
+      const r = await axios.post(`/api/agents/${id}/run`);
+      if (r.status === 202) {
+        // analyse longue : on attend que le nouveau point arrive (3 min max)
+        for (let i = 0; i < 36; i++) {
+          await new Promise((res) => setTimeout(res, 5000));
+          const d = await axios.get(`/api/agents/${id}`);
+          if (d.data.reports?.[0]?.id !== before) break;
+        }
+      }
+      await load();
+    }
     catch (e: any) { alert(e.response?.data?.error || 'Erreur'); }
     finally { setRunning(false); }
   };
+  const expert = ['design', 'ads', 'seo', 'social'].includes(a.type);
 
   const send = async () => {
     const text = msg.trim();
@@ -264,6 +278,19 @@ export default function AgentDetail() {
           </section>
 
           {a.type === 'accounting' && <Accounting />}
+          {a.type === 'ads' && (
+            <section className={card + ' space-y-3'}>
+              <div className={label}>COMPTES PUBLICITAIRES · 7 DERNIERS JOURS</div>
+              <AdsExpertTable metrics={last?.metrics} />
+            </section>
+          )}
+          {a.type === 'seo' && (
+            <section className={card + ' space-y-3'}>
+              <div className={label}>RÉFÉRENCEMENT DES SITES</div>
+              <SeoExpertTable metrics={last?.metrics} />
+            </section>
+          )}
+          {a.type === 'social' && <SocialShortcut />}
 
           {a.type === 'client' && (
             <>
@@ -334,10 +361,22 @@ export default function AgentDetail() {
             {pending.map((q: any) => <QueueItem key={q.id} item={q} />)}
           </section>
 
+          {['design', 'seo', 'social'].includes(a.type) && (
+            <DeliverablesPanel agent={a} deliverables={data.deliverables || []} accounts={data.accounts || []} onChanged={load} />
+          )}
+          {(expert || ['marketing', 'secretary', 'client', 'accounting'].includes(a.type)) && (data.memos || []).length > 0 && <MemosPanel memos={data.memos} />}
+
           <section className={card + ' space-y-3'}>
             <div className={label}>RÉGLAGES</div>
             <label className="block text-xs text-gray-500">Consignes pour {a.name}
-              <textarea value={settings.instructions} onChange={(e) => setSettings({ ...settings, instructions: e.target.value })} rows={4} placeholder={a.type === 'client' ? 'Ex. : client exigeant sur le coût par lead, objectif 40 ₪ max. Il parle hébreu.' : a.type === 'accounting' ? 'Ex. : relance seulement après 10 jours de retard, ton très poli.' : 'Ex. : sois bref, trois points maximum.'} className="mt-1 w-full rounded-xl border border-gray-200 dark:border-white/10 bg-transparent p-2 text-sm text-gray-900 dark:text-white" />
+              <textarea value={settings.instructions} onChange={(e) => setSettings({ ...settings, instructions: e.target.value })} rows={4} placeholder={({
+                client: 'Ex. : client exigeant sur le coût par lead, objectif 40 ₪ max. Il parle hébreu.',
+                accounting: 'Ex. : relance seulement après 10 jours de retard, ton très poli.',
+                ads: 'Ex. : objectif GDE 25 € par lead max ; Elad Solar 60 ₪. Ne coupe jamais un ensemble avant 3 jours.',
+                seo: 'Ex. : Prahim Basade vise « משלוח פרחים » à Herzliya et Raanana. Articles de 1000 mots.',
+                design: 'Ex. : GDE aime le vert et le doré ; pas d’animations lourdes sur mobile.',
+                social: 'Ex. : Weboost 3 posts par semaine, ton expert mais accessible ; pas de publication le Chabbat.',
+              } as Record<string, string>)[a.type] || 'Ex. : sois bref, trois points maximum.'} className="mt-1 w-full rounded-xl border border-gray-200 dark:border-white/10 bg-transparent p-2 text-sm text-gray-900 dark:text-white" />
             </label>
             {a.customer_id && (
               <>

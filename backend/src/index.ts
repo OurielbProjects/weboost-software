@@ -33,6 +33,11 @@ import monitorRoutes from './routes/monitor';
 import statsRoutes from './routes/stats';
 import dailyCheckRoutes from './routes/dailyCheck';
 import { migrateDailyCheck } from './services/dailyCheck';
+import { migrateBusiness } from './database/migrate-business';
+import { migrateExperts } from './services/agents/experts';
+import { migrateSeo } from './services/agents/seoAudit';
+import { migrateSocial, SOCIAL_UPLOAD_DIR } from './services/social';
+import socialRoutes from './routes/social';
 import { migrateMonitoring } from './database/migrate-monitoring';
 import { migrateAgents } from './database/migrate-agents';
 import { securityHeaders, apiLimiter, validateInput } from './middleware/security';
@@ -87,6 +92,9 @@ app.use('/api/agents', agentRoutes);
 app.use('/api/monitor', monitorRoutes);
 app.use('/api/stats', statsRoutes);
 app.use('/api/daily-check', dailyCheckRoutes);
+app.use('/api/social', socialRoutes);
+// Visuels des publications : publics (Meta doit pouvoir les télécharger), noms aléatoires impossibles à deviner
+app.use('/api/public/social', express.static(SOCIAL_UPLOAD_DIR, { maxAge: '7d', index: false, dotfiles: 'deny' }));
 
 // Health check
 app.get('/api/health', async (req, res) => {
@@ -112,6 +120,10 @@ initializeDatabase()
   .then(() => migrateAgents())
   .then(() => migrateMonitoring())
   .then(() => migrateDailyCheck())
+  .then(() => migrateBusiness())
+  .then(() => migrateExperts())
+  .then(() => migrateSeo())
+  .then(() => migrateSocial())
   .then(() => {
     console.log('✅ Database initialized');
     app.listen(PORT, () => {
@@ -129,6 +141,9 @@ initializeDatabase()
 
     // Check du matin (09:00 heure d'Israël) : notes, captures, conseils
     import('./services/dailyCheck').then((m) => m.scheduleDailyCheck());
+
+    // Publication des posts validés à l'heure prévue
+    import('./services/social').then((m) => m.scheduleSocialPublisher());
   })
   .catch((error) => {
     console.error('❌ Database initialization failed:', error);
